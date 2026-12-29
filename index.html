@@ -134,8 +134,9 @@ function renderMenu() {
   var list = products.filter(function (p) { return filter === "all" || p.category_id === filter; });
   document.getElementById("menuGrid").innerHTML = list.map(function (p) {
     var q = cart[p.id] || 0;
-    var ph = p.image_url
-      ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '" loading="lazy">'
+    var fallbackImg = {"إسبريسو":"images/espresso.png","كابتشينو":"images/cappuccino.png","لاتيه بالكراميل":"images/caramel.png","آيس لاتيه":"images/iced.png","عصير برتقال طازج":"images/orange.png","تشيز كيك":"images/cheesecake.png","كرواسون بالزبدة":"images/croissant.png"}[p.name] || "";
+    var ph = (p.image_url || fallbackImg)
+      ? '<img src="' + esc(p.image_url || fallbackImg) + '" alt="' + esc(p.name) + '" loading="lazy">'
       : '<div class="noimg">' + esc((p.name || "؟").charAt(0)) + "</div>";
     var stock = p.stock != null ? p.stock : 20;
     var stockLabel = stock <= 0

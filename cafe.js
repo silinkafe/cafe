@@ -1,0 +1,367 @@
+/* طبقة بيانات المقهى.
+   - config ممتلئ: Supabase PostgREST RPC عبر fetch (anon/publishable فقط).
+   - config فارغ: وضع تجريبي محلي (localStorage) موسوم بوضوح في الواجهات.
+   الأسعار في الوضع الحي تُحسب خادمياً؛ لا يُرسل أي سعر من العميل. */
+(function (global) {
+  "use strict";
+  var cfg = global.CAFE_CONFIG || {};
+  var SLUG = cfg.CAFE_SLUG || "dar-cafe";
+  var DEMO = !(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY);
+  var DAY = 24 * 60 * 60 * 1000;
+  var LS_KEY = "silinkafe_demo_v1";
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function money(n) {
+    var v = Number(n || 0);
+    return (Math.round(v * 100) / 100).toLocaleString("ar-LY", { maximumFractionDigits: 2 }) + " د.ل";
+  }
+  function toast(msg) {
+    var t = typeof document !== "undefined" && document.getElementById("toast");
+    if (!t) return;
+    t.textContent = msg; t.classList.add("show");
+    clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove("show"); }, 3200);
+  }
+  var STATUS = {
+    new: { label: "جديد", cls: "st-new", next: "prep", nextLabel: "بدء التحضير" },
+    prep: { label: "قيد التحضير", cls: "st-prep", next: "ready", nextLabel: "جاهز للاستلام" },
+    ready: { label: "جاهز", cls: "st-ready", next: null, nextLabel: "" }
+  };
+  var FULFIL = { pickup: "استلام من المحل", dine_in: "داخل الكافيه", delivery: "توصيل" };
+
+  /* ---------- صوت التنبيه (يحتاج ضغطة أولى من المستخدم) ---------- */
+  var Sound = {
+    ctx: null, on: false,
+    toggle: function (btn) {
+      if (!this.on) {
+        try {
+          var AC = global.AudioContext || global.webkitAudioContext;
+          this.ctx = this.ctx || new AC();
+          if (this.ctx.state === "suspended") this.ctx.resume();
+          this.on = true; this.beep();
+        } catch (e) { toast("تعذر تشغيل الصوت في هذا المتصفح"); return; }
+      } else { this.on = false; }
+      if (btn) {
+        btn.classList.toggle("on", this.on);
+        btn.textContent = this.on ? "🔔 صوت التنبيه يعمل — اضغط للإيقاف" : "🔔 تفعيل صوت التنبيه";
+      }
+    },
+    beep: function () {
+      if (!this.on || !this.ctx) return;
+      var ctx = this.ctx, t0 = ctx.currentTime;
+      [0, 0.35, 0.7].forEach(function (off) {
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "sine"; o.frequency.value = 880;
+        g.gain.setValueAtTime(0.0001, t0 + off);
+        g.gain.exponentialRampToValueAtTime(0.35, t0 + off + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + off + 0.3);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t0 + off); o.stop(t0 + off + 0.32);
+      });
+    }
+  };
+
+  /* ---------- الوضع التجريبي المحلي ---------- */
+  function seedState() {
+    return {
+      cafe: { name: "مقهى الدار", slug: SLUG },
+      categories: [
+        { id: "hot", name: "مشروبات ساخنة", sort_order: 1 },
+        { id: "cold", name: "مشروبات باردة", sort_order: 2 },
+        { id: "sweets", name: "حلويات", sort_order: 3 }
+      ],
+      products: [
+        { id: "p1", category_id: "hot", name: "إسبريسو", description: "قهوة مركزة غنية", price: 8, image_url: "", is_active: true },
+        { id: "p2", category_id: "hot", name: "كابتشينو", description: "حليب مبخر ورغوة كثيفة", price: 12, image_url: "", is_active: true },
+        { id: "p3", category_id: "hot", name: "لاتيه بالكراميل", description: "حليب وكراميل وقهوة", price: 14, image_url: "", is_active: true },
+        { id: "p4", category_id: "cold", name: "آيس لاتيه", description: "قهوة باردة بالحليب والثلج", price: 13, image_url: "", is_active: true },
+        { id: "p5", category_id: "cold", name: "عصير برتقال طازج", description: "يُعصر عند الطلب", price: 10, image_url: "", is_active: true },
+        { id: "p6", category_id: "sweets", name: "تشيز كيك", description: "قطعة تشيز كيك بالتوت", price: 15, image_url: "", is_active: true },
+        { id: "p7", category_id: "sweets", name: "كرواسون بالزبدة", description: "يُخبز يومياً", price: 7, image_url: "", is_active: true }
+      ],
+      orders: [], sessions: []
+    };
+  }
+  function loadState() {
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(LS_KEY);
+      if (raw) { var s = JSON.parse(raw); if (s && s.products) return s; }
+    } catch (e) { /* ignore */ }
+    return seedState();
+  }
+  function saveState(s) {
+    try { if (global.localStorage) global.localStorage.setItem(LS_KEY, JSON.stringify(s)); } catch (e) { /* ignore */ }
+  }
+  function uid(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
+  function cleanup(s) {
+    var cut = Date.now() - DAY;
+    s.orders = s.orders.filter(function (o) { return new Date(o.created_at).getTime() > cut; });
+    s.sessions = s.sessions.filter(function (x) { return new Date(x.expires_at).getTime() > Date.now(); });
+  }
+  function publicOrder(o) {
+    var copy = JSON.parse(JSON.stringify(o)); delete copy.tracking_token; return copy;
+  }
+  function requireSession(s, token, roles) {
+    cleanup(s);
+    var sess = s.sessions.find(function (x) { return x.token === token; });
+    if (!sess || (roles && roles.indexOf(sess.role) < 0)) throw new Error("انتهت الجلسة، سجّل الدخول من جديد");
+    return sess;
+  }
+  function validateOrderInput(p) {
+    if (!p.customer_name || p.customer_name.trim().length < 2) throw new Error("اكتب اسم العميل");
+    if (!/^[0-9+\s-]{7,20}$/.test(String(p.phone || "").trim())) throw new Error("اكتب رقم هاتف صحيحاً");
+    if (["pickup", "dine_in", "delivery"].indexOf(p.fulfilment) < 0) throw new Error("اختر طريقة الاستلام");
+    if (p.fulfilment === "dine_in" && !String(p.table_number || "").trim()) throw new Error("رقم الطاولة إلزامي للطلب داخل الكافيه");
+    if (p.fulfilment === "delivery" && !/^https?:\/\/.+/i.test(String(p.location_url || "").trim()))
+      throw new Error("أضف رابط موقعك على الخريطة لطلب التوصيل");
+    if (!Array.isArray(p.items) || !p.items.length) throw new Error("اختر منتجاً واحداً على الأقل");
+  }
+
+  var Demo = {
+    getMenu: function () {
+      var s = loadState(); cleanup(s); saveState(s);
+      return Promise.resolve({
+        cafe: s.cafe, categories: s.categories,
+        products: s.products.filter(function (x) { return x.is_active; })
+      });
+    },
+    createOrder: function (p) {
+      var s = loadState(); cleanup(s); validateOrderInput(p);
+      var lines = [], subtotal = 0;
+      p.items.forEach(function (it) {
+        var prod = s.products.find(function (x) { return x.id === it.product_id && x.is_active; });
+        var qty = parseInt(it.qty, 10);
+        if (!prod) throw new Error("أحد المنتجات لم يعد متاحاً، حدّث القائمة");
+        if (!(qty >= 1 && qty <= 20)) throw new Error("كمية غير صحيحة");
+        lines.push({ product_id: prod.id, name: prod.name, price: prod.price, qty: qty, line_total: prod.price * qty });
+        subtotal += prod.price * qty;
+      });
+      var order = {
+        id: uid("o"), public_code: Math.random().toString(36).slice(2, 7).toUpperCase(),
+        tracking_token: uid("t") + uid(""),
+        customer_name: p.customer_name.trim(), phone: String(p.phone).trim(),
+        receiver_name: (p.receiver_name || "").trim(),
+        fulfilment: p.fulfilment,
+        table_number: p.fulfilment === "dine_in" ? String(p.table_number).trim() : null,
+        location_url: p.fulfilment === "delivery" ? String(p.location_url).trim() : null,
+        note: (p.note || "").trim(), items: lines, subtotal: subtotal,
+        delivery_fee: null, total: subtotal, status: "new",
+        created_at: new Date().toISOString()
+      };
+      s.orders.unshift(order); saveState(s);
+      var out = publicOrder(order); out.tracking_token = order.tracking_token;
+      return Promise.resolve(out);
+    },
+    trackOrder: function (token) {
+      var s = loadState(); cleanup(s); saveState(s);
+      var o = s.orders.find(function (x) { return x.tracking_token === token; });
+      return Promise.resolve(o ? publicOrder(o) : null);
+    },
+    staffLogin: function (role, password) {
+      /* تجريبي فقط: أي كلمة مرور من 4 أحرف فأكثر تُقبل، ولا تُحفظ.
+         في الوضع الحي تتحقق قاعدة البيانات من كلمة مرور صاحب المقهى/التوصيل. */
+      if (!password || String(password).length < 4) throw new Error("كلمة المرور قصيرة");
+      var s = loadState(); cleanup(s);
+      var sess = { token: uid("s") + uid(""), role: role, expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
+      s.sessions.push(sess); saveState(s);
+      return Promise.resolve({ session_token: sess.token, role: role, expires_at: sess.expires_at, cafe_name: s.cafe.name });
+    },
+    staffOrders: function (token) {
+      var s = loadState(); var sess = requireSession(s, token); saveState(s);
+      var list = s.orders.filter(function (o) { return sess.role !== "delivery" || o.fulfilment === "delivery"; });
+      return Promise.resolve({ role: sess.role, cafe_name: s.cafe.name, orders: list.map(publicOrder),
+        categories: s.categories, products: s.products });
+    },
+    setStatus: function (token, orderId, status) {
+      var s = loadState(); requireSession(s, token, ["admin"]);
+      var o = s.orders.find(function (x) { return x.id === orderId; });
+      if (!o) throw new Error("الطلب غير موجود أو حُذف");
+      if (!STATUS[status]) throw new Error("حالة غير صحيحة");
+      o.status = status; saveState(s); return Promise.resolve(publicOrder(o));
+    },
+    addCategory: function (token, name) {
+      var s = loadState(); requireSession(s, token, ["admin"]);
+      name = String(name || "").trim();
+      if (name.length < 2) throw new Error("اكتب اسم التصنيف");
+      var c = { id: uid("c"), name: name, sort_order: s.categories.length + 1 };
+      s.categories.push(c); saveState(s); return Promise.resolve(c);
+    },
+    addProduct: function (token, p) {
+      var s = loadState(); requireSession(s, token, ["admin"]);
+      if (!s.categories.some(function (c) { return c.id === p.category_id; })) throw new Error("اختر تصنيفاً صحيحاً");
+      if (!String(p.name || "").trim()) throw new Error("اكتب اسم المنتج");
+      var price = Number(p.price);
+      if (!(price >= 0 && price <= 100000)) throw new Error("اكتب سعراً صحيحاً");
+      var prod = { id: uid("p"), category_id: p.category_id, name: p.name.trim(),
+        description: (p.description || "").trim(), price: price,
+        image_url: p.image_url || "", is_active: true };
+      s.products.push(prod); saveState(s); return Promise.resolve(prod);
+    },
+    setProductActive: function (token, productId, active) {
+      var s = loadState(); requireSession(s, token, ["admin"]);
+      var prod = s.products.find(function (x) { return x.id === productId; });
+      if (!prod) throw new Error("المنتج غير موجود");
+      prod.is_active = !!active; saveState(s); return Promise.resolve(prod);
+    },
+    deleteProduct: function (token, productId) {
+      var s = loadState(); requireSession(s, token, ["admin"]);
+      s.products = s.products.filter(function (x) { return x.id !== productId; });
+      saveState(s); return Promise.resolve(true);
+    },
+    setDeliveryFee: function (token, orderId, fee) {
+      var s = loadState(); requireSession(s, token, ["delivery"]);
+      var o = s.orders.find(function (x) { return x.id === orderId && x.fulfilment === "delivery"; });
+      if (!o) throw new Error("طلب التوصيل غير موجود");
+      fee = Number(fee);
+      if (!(fee >= 0 && fee <= 100000)) throw new Error("اكتب قيمة توصيل صحيحة");
+      o.delivery_fee = fee; o.total = o.subtotal + fee; saveState(s);
+      return Promise.resolve(publicOrder(o));
+    },
+    staffLogout: function (token) {
+      var s = loadState();
+      s.sessions = s.sessions.filter(function (x) { return x.token !== token; });
+      saveState(s); return Promise.resolve(true);
+    }
+  };
+
+  /* ---------- الوضع الحي: Supabase RPC ---------- */
+  function rpc(name, params) {
+    var base = String(cfg.SUPABASE_URL).replace(/\/+$/, "");
+    return fetch(base + "/rest/v1/rpc/" + name, {
+      method: "POST",
+      headers: {
+        "apikey": cfg.SUPABASE_ANON_KEY,
+        "Authorization": "Bearer " + cfg.SUPABASE_ANON_KEY,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(params || {})
+    }).then(function (r) {
+      return r.text().then(function (txt) {
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch (e) { /* ignore */ }
+        if (!r.ok) throw new Error((data && (data.message || data.hint)) || "تعذر الاتصال بالخادم، حاول من جديد");
+        return data;
+      });
+    });
+  }
+  var Live = {
+    getMenu: function () { return rpc("cafe_get_menu", { p_slug: SLUG }); },
+    createOrder: function (p) {
+      validateOrderInput(p);
+      return rpc("cafe_create_order", {
+        p_slug: SLUG, p_customer_name: p.customer_name, p_phone: p.phone,
+        p_receiver_name: p.receiver_name || "", p_fulfilment: p.fulfilment,
+        p_table_number: p.table_number || null, p_location_url: p.location_url || null,
+        p_note: p.note || "",
+        p_items: p.items.map(function (i) { return { product_id: i.product_id, qty: i.qty }; })
+      });
+    },
+    trackOrder: function (token) { return rpc("cafe_track_order", { p_slug: SLUG, p_tracking_token: token }); },
+    staffLogin: function (role, password) {
+      return rpc("cafe_staff_login", { p_slug: SLUG, p_role: role, p_password: password });
+    },
+    staffOrders: function (token) { return rpc("cafe_staff_orders", { p_slug: SLUG, p_session_token: token }); },
+    setStatus: function (token, orderId, status) {
+      return rpc("cafe_staff_set_status", { p_slug: SLUG, p_session_token: token, p_order_id: orderId, p_status: status });
+    },
+    addCategory: function (token, name) {
+      return rpc("cafe_add_category", { p_slug: SLUG, p_session_token: token, p_name: name });
+    },
+    addProduct: function (token, p) {
+      return rpc("cafe_add_product", { p_slug: SLUG, p_session_token: token, p_category_id: p.category_id,
+        p_name: p.name, p_description: p.description || "", p_price: Number(p.price), p_image_url: p.image_url || "" });
+    },
+    setProductActive: function (token, productId, active) {
+      return rpc("cafe_set_product_active", { p_slug: SLUG, p_session_token: token, p_product_id: productId, p_is_active: !!active });
+    },
+    deleteProduct: function (token, productId) {
+      return rpc("cafe_delete_product", { p_slug: SLUG, p_session_token: token, p_product_id: productId });
+    },
+    setDeliveryFee: function (token, orderId, fee) {
+      return rpc("cafe_set_delivery_fee", { p_slug: SLUG, p_session_token: token, p_order_id: orderId, p_fee: Number(fee) });
+    },
+    staffLogout: function (token) {
+      return rpc("cafe_staff_logout", { p_slug: SLUG, p_session_token: token });
+    }
+  };
+
+  /* كل الدوال تُرجع Promise دائماً؛ أخطاء التحقق الفورية تصبح رفضاً لا استثناءً */
+  function promisify(obj) {
+    Object.keys(obj).forEach(function (k) {
+      var fn = obj[k];
+      obj[k] = function () {
+        try { return Promise.resolve(fn.apply(null, arguments)); }
+        catch (e) { return Promise.reject(e); }
+      };
+    });
+    return obj;
+  }
+  var API = promisify(DEMO ? Demo : Live);
+  API.isDemo = DEMO;
+  API.slug = SLUG;
+
+  function demoBanner() {
+    if (!DEMO || typeof document === "undefined") return;
+    var d = document.createElement("div");
+    d.className = "demo-banner";
+    d.textContent = "وضع تجريبي — غير مرتبط: البيانات محلية على هذا الجهاز فقط، ولم تُنشر الصفحة بعد.";
+    document.body.insertBefore(d, document.body.firstChild);
+  }
+  function orderCard(o, opts) {
+    opts = opts || {};
+    var st = STATUS[o.status] || STATUS.new;
+    var when = new Date(o.created_at);
+    var remainH = Math.max(0, Math.round((when.getTime() + DAY - Date.now()) / 3600e3));
+    var fulfilBadge = o.fulfilment === "dine_in"
+      ? '<span class="type-badge">داخل الكافيه</span> <span class="table-badge">طاولة ' + esc(o.table_number || "؟") + "</span>"
+      : '<span class="type-badge">' + esc(FULFIL[o.fulfilment] || o.fulfilment) + "</span>";
+    var items = (o.items || []).map(function (i) {
+      return '<div class="line"><span>' + esc(i.name) + " × " + esc(i.qty) + '</span><span>' + money(i.line_total) + "</span></div>";
+    }).join("");
+    var feeLine = o.fulfilment === "delivery"
+      ? (o.delivery_fee == null
+          ? '<div class="line"><span>رسوم التوصيل</span><span>تُحدد من التوصيل</span></div>'
+          : '<div class="line"><span>رسوم التوصيل</span><span>' + money(o.delivery_fee) + "</span></div>")
+      : "";
+    var loc = o.fulfilment === "delivery" && o.location_url
+      ? '<div class="loc-link"><span>موقع العميل على الخريطة</span><a href="' + esc(o.location_url) + '" target="_blank" rel="noopener">' + esc(o.location_url) + '</a>'
+        + '<div class="acts"><button type="button" class="mini" data-copy="' + esc(o.location_url) + '">نسخ رابط الموقع</button>'
+        + '<a class="mini gold" href="' + esc(o.location_url) + '" target="_blank" rel="noopener">فتح الموقع</a></div></div>'
+      : "";
+    return '<article class="order' + (opts.alert ? " alert-new" : "") + '" data-order-id="' + esc(o.id) + '">'
+      + '<div class="order-head"><span class="num">طلب ' + esc(o.public_code || "") + "</span>" + fulfilBadge
+      + (opts.alert ? '<span class="new-badge">طلب جديد</span>' : "")
+      + '<span class="status ' + st.cls + '">' + st.label + "</span></div>"
+      + '<div class="kv">'
+      + "<div><span>العميل</span><b>" + esc(o.customer_name) + "</b></div>"
+      + (o.receiver_name ? "<div><span>المستلم</span><b>" + esc(o.receiver_name) + "</b></div>" : "")
+      + '<div><span>الهاتف</span><b class="phone">' + esc(o.phone) + "</b></div>"
+      + (o.fulfilment === "dine_in" ? "<div><span>رقم الطاولة</span><b>" + esc(o.table_number || "") + "</b></div>" : "")
+      + "<div><span>الوقت</span><b>" + esc(when.toLocaleString("ar-LY")) + "</b></div>"
+      + (o.note ? "<div><span>ملاحظة</span><b>" + esc(o.note) + "</b></div>" : "")
+      + "</div>"
+      + '<div class="order-items">' + items + feeLine
+      + '<div class="t"><span>المجموع' + (o.fulfilment === "delivery" && o.delivery_fee != null ? " مع التوصيل" : "") + '</span><span class="v">' + money(o.total) + "</span></div></div>"
+      + loc
+      + (opts.footer || "")
+      + '<div class="order-foot"><span class="expiry">يُحذف تلقائياً بعد نحو ' + remainH + " ساعة</span></div>"
+      + "</article>";
+  }
+  function bindCopyButtons(root) {
+    (root || document).querySelectorAll("[data-copy]").forEach(function (b) {
+      b.onclick = function () {
+        var v = b.getAttribute("data-copy");
+        if (navigator.clipboard) navigator.clipboard.writeText(v).then(function () { toast("نُسخ رابط الموقع"); });
+        else toast(v);
+      };
+    });
+  }
+
+  global.CafeAPI = API;
+  global.CafeUI = { esc: esc, money: money, toast: toast, STATUS: STATUS, FULFIL: FULFIL,
+    Sound: Sound, demoBanner: demoBanner, orderCard: orderCard, bindCopyButtons: bindCopyButtons, DAY: DAY };
+  if (typeof module !== "undefined" && module.exports) module.exports = { CafeAPI: API, CafeUI: global.CafeUI };
+})(typeof window !== "undefined" ? window : globalThis);

@@ -9,6 +9,9 @@
   var DEMO = !(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY);
   var DAY = 24 * 60 * 60 * 1000;
   var LS_KEY = "silinkafe_demo_v1";
+  /* رقم دخول تجريبي معلن للوضع المحلي فقط؛ في الوضع الحي الرقم الحقيقي
+     مشفّر في قاعدة البيانات ولا يظهر في أي صفحة. */
+  var DEMO_SETUP_CODE = "135790";
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -82,13 +85,13 @@
         { id: "p6", category_id: "sweets", name: "تشيز كيك", description: "قطعة تشيز كيك بالتوت", price: 15, stock: 8, image_url: "", is_active: true },
         { id: "p7", category_id: "sweets", name: "كرواسون بالزبدة", description: "يُخبز يومياً", price: 7, stock: 10, image_url: "", is_active: true }
       ],
-      orders: [], sessions: []
+      orders: [], sessions: [], manager: null, setup_code_used: false
     };
   }
   function loadState() {
     try {
       var raw = global.localStorage && global.localStorage.getItem(LS_KEY);
-      if (raw) { var s = JSON.parse(raw); if (s && s.products) { s.products.forEach(function (x) { if (x.stock == null) x.stock = 20; }); return s; } }
+      if (raw) { var s = JSON.parse(raw); if (s && s.products) { s.products.forEach(function (x) { if (x.stock == null) x.stock = 20; }); if (s.manager === undefined) s.manager = null; if (s.setup_code_used === undefined) s.setup_code_used = !!s.manager; return s; } }
     } catch (e) { /* ignore */ }
     return seedState();
   }
@@ -118,6 +121,24 @@
     if (p.fulfilment === "delivery" && !/^https?:\/\/.+/i.test(String(p.location_url || "").trim()))
       throw new Error("أضف رابط موقعك على الخريطة لطلب التوصيل");
     if (!Array.isArray(p.items) || !p.items.length) throw new Error("اختر منتجاً واحداً على الأقل");
+  }
+
+  function normalizeEmail(email) { return String(email || "").trim().toLowerCase(); }
+  function validateManagerInput(email, password) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new Error("اكتب بريداً إلكترونياً صحيحاً");
+    if (!password || String(password).length < 8) throw new Error("كلمة السر يجب أن تكون 8 أحرف على الأقل");
+  }
+  function demoHash(v) { /* تجريبي محلي فقط، لا يُستخدم في الوضع الحي */
+    var h = 5381, s = "silinkafe-demo:" + String(v);
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return "demo$" + h.toString(16);
+  }
+  function managerSession(s) {
+    var sess = { token: uid("s") + uid(""), role: "admin", email: s.manager.email,
+      expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
+    s.sessions.push(sess); saveState(s);
+    return { session_token: sess.token, role: "admin", email: s.manager.email,
+      expires_at: sess.expires_at, cafe_name: s.cafe.name };
   }
 
   var Demo = {
@@ -172,9 +193,37 @@
       var o = s.orders.find(function (x) { return x.tracking_token === token; });
       return Promise.resolve(o ? publicOrder(o) : null);
     },
+    adminStatus: function () {
+      var s = loadState(); cleanup(s); saveState(s);
+      return Promise.resolve({ has_account: !!s.manager, cafe_name: s.cafe.name });
+    },
+    adminSetup: function (setupCode, email, password) {
+      var s = loadState(); cleanup(s);
+      email = normalizeEmail(email); validateManagerInput(email, password);
+      if (s.manager || s.setup_code_used) throw new Error("حساب المدير منشأ من قبل، سجّل الدخول ببريدك وكلمة سرك");
+      if (String(setupCode || "").trim() !== DEMO_SETUP_CODE) throw new Error("رقم الدخول غير صحيح");
+      s.manager = { email: email, password_hash: demoHash(password), created_at: new Date().toISOString() };
+      s.setup_code_used = true; /* يُلغى رقم الدخول ولا يعمل ثانية */
+      return Promise.resolve(managerSession(s));
+    },
+    adminLogin: function (email, password) {
+      var s = loadState(); cleanup(s);
+      email = normalizeEmail(email);
+      if (!s.manager) throw new Error("أنشئ حساب المدير أولاً برقم الدخول");
+      if (email !== s.manager.email || demoHash(password || "") !== s.manager.password_hash)
+        throw new Error("البريد الإلكتروني أو كلمة السر غير صحيحة");
+      return Promise.resolve(managerSession(s));
+    },
+    demoResetManager: function () { /* للتجربة المحلية فقط */
+      var s = loadState();
+      s.manager = null; s.setup_code_used = false;
+      s.sessions = s.sessions.filter(function (x) { return x.role !== "admin"; });
+      saveState(s); return Promise.resolve(true);
+    },
     staffLogin: function (role, password) {
-      /* تجريبي فقط: أي كلمة مرور من 4 أحرف فأكثر تُقبل، ولا تُحفظ.
-         في الوضع الحي تتحقق قاعدة البيانات من كلمة مرور صاحب المقهى/التوصيل. */
+      /* التوصيل فقط. تجريبياً: أي كلمة مرور من 4 أحرف فأكثر تُقبل ولا تُحفظ.
+         دخول الإدارة بالبريد وكلمة سر المدير عبر adminLogin. */
+      if (role !== "delivery") throw new Error("دخول الإدارة بالبريد الإلكتروني وكلمة سر المدير");
       if (!password || String(password).length < 4) throw new Error("كلمة المرور قصيرة");
       var s = loadState(); cleanup(s);
       var sess = { token: uid("s") + uid(""), role: role, expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
@@ -282,6 +331,15 @@
       });
     },
     trackOrder: function (token) { return rpc("cafe_track_order", { p_slug: SLUG, p_tracking_token: token }); },
+    adminStatus: function () { return rpc("cafe_admin_status", { p_slug: SLUG }); },
+    adminSetup: function (setupCode, email, password) {
+      email = normalizeEmail(email); validateManagerInput(email, password);
+      return rpc("cafe_admin_setup", { p_slug: SLUG, p_setup_code: String(setupCode || "").trim(),
+        p_email: email, p_password: password });
+    },
+    adminLogin: function (email, password) {
+      return rpc("cafe_admin_login", { p_slug: SLUG, p_email: normalizeEmail(email), p_password: password });
+    },
     staffLogin: function (role, password) {
       return rpc("cafe_staff_login", { p_slug: SLUG, p_role: role, p_password: password });
     },
@@ -326,6 +384,7 @@
   }
   var API = promisify(DEMO ? Demo : Live);
   API.isDemo = DEMO;
+  API.demoSetupCode = DEMO ? DEMO_SETUP_CODE : null;
   API.slug = SLUG;
 
   function demoBanner() {

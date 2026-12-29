@@ -21,15 +21,32 @@
   <section id="viewLogin">
     <div class="login-wrap"><div class="login-card">
       <div class="mark"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
-      <h2>دخول إدارة المقهى</h2>
-      <p>هذه الصفحة من رابط منفصل لا يظهر في موقع العميل، ولا تُفتح الإدارة إلا بكلمة مرور صاحب المقهى.</p>
-      <form id="loginForm" novalidate>
-        <label for="adminPass">كلمة المرور</label>
-        <input id="adminPass" type="password" placeholder="اكتب كلمة المرور" autocomplete="current-password">
+      <h2 id="loginTitle">إنشاء حساب المدير</h2>
+      <p id="loginIntro">هذه الصفحة من رابط منفصل لا يظهر في موقع العميل. أول مرة: اكتب رقم الدخول الذي أعطيناك إياه، وبريدك الإلكتروني، وكلمة سر تحددها أنت — فيكون الحساب لك وحدك، ويُلغى رقم الدخول بعدها.</p>
+
+      <form id="setupForm" novalidate>
+        <label for="setupCode">رقم الدخول</label>
+        <input id="setupCode" type="text" inputmode="numeric" placeholder="اكتب رقم الدخول الذي أعطيناك إياه" autocomplete="one-time-code">
+        <label for="setupEmail">بريدك الإلكتروني</label>
+        <input id="setupEmail" type="email" dir="ltr" placeholder="name@example.com" autocomplete="email">
+        <label for="setupPass">كلمة السر (تحددها أنت)</label>
+        <input id="setupPass" type="password" placeholder="8 أحرف على الأقل" autocomplete="new-password">
+        <label for="setupPass2">تأكيد كلمة السر</label>
+        <input id="setupPass2" type="password" placeholder="أعد كتابة كلمة السر" autocomplete="new-password">
+        <p class="err" id="setupErr" role="alert"></p>
+        <button class="btn" type="submit" id="setupBtn">إنشاء حسابي والدخول</button>
+      </form>
+
+      <form id="loginForm" class="hidden" novalidate>
+        <label for="adminEmail">البريد الإلكتروني</label>
+        <input id="adminEmail" type="email" dir="ltr" placeholder="name@example.com" autocomplete="email">
+        <label for="adminPass">كلمة السر</label>
+        <input id="adminPass" type="password" placeholder="اكتب كلمة سرك" autocomplete="current-password">
         <p class="err" id="loginErr" role="alert"></p>
         <button class="btn" type="submit" id="loginBtn">دخول</button>
       </form>
-      <p class="fee-note hidden" id="demoLoginNote">وضع تجريبي — غير مرتبط: أي كلمة مرور من 4 أحرف فأكثر تُقبل للاختبار المحلي فقط.</p>
+      <p class="fee-note hidden" id="demoLoginNote"></p>
+      <button type="button" class="btn ghost hidden" id="demoResetBtn">إعادة التجربة من جديد (تجريبي فقط)</button>
       <a class="btn ghost" href="index.html">عودة إلى موقع العميل</a>
     </div></div>
   </section>
@@ -130,7 +147,29 @@
 "use strict";
 var esc = CafeUI.esc, money = CafeUI.money;
 CafeUI.demoBanner();
-if (CafeAPI.isDemo) document.getElementById("demoLoginNote").classList.remove("hidden");
+function demoNote(hasAccount) {
+  if (!CafeAPI.isDemo) return;
+  var n = document.getElementById("demoLoginNote");
+  n.classList.remove("hidden");
+  n.innerHTML = hasAccount
+    ? "وضع تجريبي — غير مرتبط: حساب المدير منشأ على هذا الجهاز، ادخل ببريدك وكلمة سرك. رقم الدخول التجريبي أُلغي ولا يعمل ثانية."
+    : "وضع تجريبي — غير مرتبط: رقم الدخول التجريبي للتجربة فقط هو <bdi dir=\"ltr\"><b>" + CafeAPI.demoSetupCode + "</b></bdi> — جرّب رقماً خاطئاً أولاً لترى أنه يُرفض، ثم أنشئ حسابك ببريدك وكلمة سرك.";
+  document.getElementById("demoResetBtn").classList.remove("hidden");
+}
+function showAuth(hasAccount) {
+  document.getElementById("setupForm").classList.toggle("hidden", hasAccount);
+  document.getElementById("loginForm").classList.toggle("hidden", !hasAccount);
+  document.getElementById("loginTitle").textContent = hasAccount ? "دخول إدارة المقهى" : "إنشاء حساب المدير";
+  document.getElementById("loginIntro").textContent = hasAccount
+    ? "ادخل ببريدك الإلكتروني وكلمة السر التي حددتها أنت عند إنشاء حسابك."
+    : "هذه الصفحة من رابط منفصل لا يظهر في موقع العميل. أول مرة: اكتب رقم الدخول الذي أعطيناك إياه، وبريدك الإلكتروني، وكلمة سر تحددها أنت — فيكون الحساب لك وحدك، ويُلغى رقم الدخول بعدها.";
+  demoNote(hasAccount);
+}
+function enterAdmin(r) {
+  session = r.session_token;
+  sessionStorage.setItem(SESSION_KEY, session);
+  seenIds = null; showAdmin(true); buildQr(); refresh();
+}
 var SESSION_KEY = "silinkafe_admin_session";
 var session = sessionStorage.getItem(SESSION_KEY) || "";
 var categories = [], products = [], orders = [], seenIds = null, alertIds = {}, imageData = "";
@@ -147,21 +186,43 @@ function showAdmin(on) {
 }
 function catName(id) { var c = categories.find(function (x) { return x.id === id; }); return c ? c.name : ""; }
 
+document.getElementById("setupForm").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var err = document.getElementById("setupErr"), btn = document.getElementById("setupBtn");
+  err.textContent = "";
+  if (document.getElementById("setupPass").value !== document.getElementById("setupPass2").value) {
+    err.textContent = "كلمتا السر غير متطابقتين"; return;
+  }
+  btn.disabled = true;
+  CafeAPI.adminSetup(document.getElementById("setupCode").value,
+      document.getElementById("setupEmail").value,
+      document.getElementById("setupPass").value).then(function (r) {
+    document.getElementById("setupCode").value = "";
+    document.getElementById("setupPass").value = "";
+    document.getElementById("setupPass2").value = "";
+    CafeUI.toast("أُنشئ حسابك، وأُلغي رقم الدخول");
+    enterAdmin(r);
+  }).catch(function (ex) { err.textContent = ex.message || "تعذر إنشاء الحساب"; })
+    .finally(function () { btn.disabled = false; });
+});
 document.getElementById("loginForm").addEventListener("submit", function (e) {
   e.preventDefault();
   var err = document.getElementById("loginErr"), btn = document.getElementById("loginBtn");
   err.textContent = ""; btn.disabled = true;
-  CafeAPI.staffLogin("admin", document.getElementById("adminPass").value).then(function (r) {
-    session = r.session_token;
-    sessionStorage.setItem(SESSION_KEY, session);
+  CafeAPI.adminLogin(document.getElementById("adminEmail").value,
+      document.getElementById("adminPass").value).then(function (r) {
     document.getElementById("adminPass").value = "";
-    seenIds = null; showAdmin(true); buildQr(); refresh();
-  }).catch(function (ex) { err.textContent = ex.message || "كلمة المرور غير صحيحة"; })
+    enterAdmin(r);
+  }).catch(function (ex) { err.textContent = ex.message || "البريد الإلكتروني أو كلمة السر غير صحيحة"; })
     .finally(function () { btn.disabled = false; });
+});
+document.getElementById("demoResetBtn").addEventListener("click", function () {
+  if (!CafeAPI.isDemo || !confirm("حذف حساب المدير التجريبي على هذا الجهاز وإعادة التجربة من جديد؟")) return;
+  CafeAPI.demoResetManager().then(function () { showAuth(false); CafeUI.toast("أعد التجربة برقم الدخول التجريبي"); });
 });
 function logout() {
   CafeAPI.staffLogout(session).catch(function () {});
-  session = ""; sessionStorage.removeItem(SESSION_KEY); showAdmin(false);
+  session = ""; sessionStorage.removeItem(SESSION_KEY); showAdmin(false); showAuth(true);
 }
 function refresh() {
   if (!session) return Promise.resolve();
@@ -320,7 +381,12 @@ function copyQrLink() {
   if (navigator.clipboard) navigator.clipboard.writeText(menuUrl()).then(function () { CafeUI.toast("نُسخ رابط القائمة"); });
 }
 
-if (session) { showAdmin(true); buildQr(); refresh(); }
+CafeAPI.adminStatus().then(function (st) {
+  if (st.cafe_name) document.getElementById("cafeName").textContent = st.cafe_name;
+  showAuth(!!st.has_account);
+  if (session && st.has_account) { showAdmin(true); buildQr(); refresh(); }
+  else if (session && !st.has_account) { session = ""; sessionStorage.removeItem(SESSION_KEY); }
+}).catch(function () { showAuth(true); });
 setInterval(refresh, 5000);
 </script>
 </body>

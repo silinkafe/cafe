@@ -119,7 +119,9 @@ function showTab(tab) {
 }
 function setFilter(id) { filter = id; renderMenu(); }
 function changeQty(id, delta) {
-  cart[id] = Math.max(0, Math.min(20, (cart[id] || 0) + delta));
+  var p = products.find(function (x) { return x.id === id; });
+  var stock = p && p.stock != null ? p.stock : 20;
+  cart[id] = Math.max(0, Math.min(20, stock, (cart[id] || 0) + delta));
   if (!cart[id]) delete cart[id];
   renderMenu(); renderCart();
 }
@@ -135,11 +137,16 @@ function renderMenu() {
     var ph = p.image_url
       ? '<img src="' + esc(p.image_url) + '" alt="' + esc(p.name) + '" loading="lazy">'
       : '<div class="noimg">' + esc((p.name || "؟").charAt(0)) + "</div>";
-    return '<article class="item"><div class="ph">' + ph + '<span class="cat">' + esc(catName(p.category_id)) + '</span></div>'
+    var stock = p.stock != null ? p.stock : 20;
+    var stockLabel = stock <= 0
+      ? '<span class="stock out">انتهت الكمية</span>'
+      : '<span class="stock">المتبقي: ' + stock + "</span>";
+    return '<article class="item' + (stock <= 0 ? " sold-out" : "") + '"><div class="ph">' + ph + '<span class="cat">' + esc(catName(p.category_id)) + '</span></div>'
       + '<div class="body"><h3>' + esc(p.name) + '</h3><p class="desc">' + esc(p.description || "") + "</p>"
+      + stockLabel
       + '<div class="row"><span class="price">' + money(p.price) + "</span>"
       + '<span class="qty"><button type="button" aria-label="إنقاص" onclick="changeQty(\'' + esc(p.id) + '\',-1)">−</button><b>' + q + '</b>'
-      + '<button type="button" class="add" aria-label="زيادة" onclick="changeQty(\'' + esc(p.id) + '\',1)">+</button></span></div></div></article>';
+      + '<button type="button" class="add" aria-label="زيادة" ' + (stock <= 0 || q >= stock ? "disabled" : "") + ' onclick="changeQty(\'' + esc(p.id) + '\',1)">+</button></span></div></div></article>';
   }).join("");
   document.getElementById("menuEmpty").classList.toggle("hidden", list.length > 0);
   var n = cartCount(), btn = document.getElementById("approveBtn");
@@ -209,7 +216,7 @@ document.getElementById("orderForm").addEventListener("submit", function (e) {
       + "</p><p>تابع حالته هنا في «طلباتي».</p></div>";
     showTab("orders");
   }).catch(function (ex) {
-    err.textContent = ex.message || "تعذر إرسال الطلب";
+    err.textContent = ex.message || "تعذر إرسال الطلب"; loadMenu();
   }).finally(function () { btn.disabled = false; btn.textContent = "إرسال الطلب"; });
 });
 
@@ -237,6 +244,11 @@ function loadMenu() {
       document.title = data.cafe.name + " — قائمة المنتجات";
     }
     categories = data.categories || []; products = data.products || [];
+    Object.keys(cart).forEach(function (id) {
+      var p = products.find(function (x) { return x.id === id; });
+      var stock = p && p.stock != null ? p.stock : 0;
+      if (!p || stock <= 0) delete cart[id]; else if (cart[id] > stock) cart[id] = stock;
+    });
     renderMenu(); renderCart();
   }).catch(function (ex) {
     document.getElementById("menuErr").textContent = ex.message || "تعذر تحميل القائمة";

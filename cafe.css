@@ -122,3 +122,11 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--gold);outline-of
 @media(max-width:900px){.admin-grid{grid-template-columns:1fr}.brand{font-size:1.25rem}.fulfil{grid-template-columns:1fr}.mng-row .thumb{width:44px;height:44px}}
 @media(prefers-reduced-motion:reduce){.new-badge,.order.alert-new{animation:none}.toast{transition:none}}
 @media print{body.printing-qr *{visibility:hidden}body.printing-qr .qr-card,body.printing-qr .qr-card *{visibility:visible}body.printing-qr .qr-card{position:fixed;inset:0;margin:auto;width:fit-content;height:fit-content;box-shadow:none;border:0}body.printing-qr .qr-card canvas,body.printing-qr .qr-card img{width:420px}}
+
+.stock{display:inline-block;margin:2px 0 8px;padding:3px 10px;border-radius:999px;background:#eef7ee;color:#27632a;font-size:.85rem;font-weight:700}
+.stock.out{background:#fdecec;color:#b3261e}
+.item.sold-out{opacity:.72}
+.qty button:disabled{opacity:.35;cursor:not-allowed}
+.stock-edit{display:flex;align-items:center;gap:8px;margin-top:7px;font-size:.9rem;font-weight:700}
+.stock-edit input{width:92px;min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit;text-align:center}
+.mng-row{flex-wrap:wrap}

@@ -74,13 +74,13 @@
         { id: "sweets", name: "حلويات", sort_order: 3 }
       ],
       products: [
-        { id: "p1", category_id: "hot", name: "إسبريسو", description: "قهوة مركزة غنية", price: 8, image_url: "", is_active: true },
-        { id: "p2", category_id: "hot", name: "كابتشينو", description: "حليب مبخر ورغوة كثيفة", price: 12, image_url: "", is_active: true },
-        { id: "p3", category_id: "hot", name: "لاتيه بالكراميل", description: "حليب وكراميل وقهوة", price: 14, image_url: "", is_active: true },
-        { id: "p4", category_id: "cold", name: "آيس لاتيه", description: "قهوة باردة بالحليب والثلج", price: 13, image_url: "", is_active: true },
-        { id: "p5", category_id: "cold", name: "عصير برتقال طازج", description: "يُعصر عند الطلب", price: 10, image_url: "", is_active: true },
-        { id: "p6", category_id: "sweets", name: "تشيز كيك", description: "قطعة تشيز كيك بالتوت", price: 15, image_url: "", is_active: true },
-        { id: "p7", category_id: "sweets", name: "كرواسون بالزبدة", description: "يُخبز يومياً", price: 7, image_url: "", is_active: true }
+        { id: "p1", category_id: "hot", name: "إسبريسو", description: "قهوة مركزة غنية", price: 8, stock: 20, image_url: "", is_active: true },
+        { id: "p2", category_id: "hot", name: "كابتشينو", description: "حليب مبخر ورغوة كثيفة", price: 12, stock: 20, image_url: "", is_active: true },
+        { id: "p3", category_id: "hot", name: "لاتيه بالكراميل", description: "حليب وكراميل وقهوة", price: 14, stock: 15, image_url: "", is_active: true },
+        { id: "p4", category_id: "cold", name: "آيس لاتيه", description: "قهوة باردة بالحليب والثلج", price: 13, stock: 15, image_url: "", is_active: true },
+        { id: "p5", category_id: "cold", name: "عصير برتقال طازج", description: "يُعصر عند الطلب", price: 10, stock: 12, image_url: "", is_active: true },
+        { id: "p6", category_id: "sweets", name: "تشيز كيك", description: "قطعة تشيز كيك بالتوت", price: 15, stock: 8, image_url: "", is_active: true },
+        { id: "p7", category_id: "sweets", name: "كرواسون بالزبدة", description: "يُخبز يومياً", price: 7, stock: 10, image_url: "", is_active: true }
       ],
       orders: [], sessions: []
     };
@@ -88,7 +88,7 @@
   function loadState() {
     try {
       var raw = global.localStorage && global.localStorage.getItem(LS_KEY);
-      if (raw) { var s = JSON.parse(raw); if (s && s.products) return s; }
+      if (raw) { var s = JSON.parse(raw); if (s && s.products) { s.products.forEach(function (x) { if (x.stock == null) x.stock = 20; }); return s; } }
     } catch (e) { /* ignore */ }
     return seedState();
   }
@@ -130,14 +130,26 @@
     },
     createOrder: function (p) {
       var s = loadState(); cleanup(s); validateOrderInput(p);
-      var lines = [], subtotal = 0;
+      var lines = [], subtotal = 0, wanted = {};
       p.items.forEach(function (it) {
-        var prod = s.products.find(function (x) { return x.id === it.product_id && x.is_active; });
         var qty = parseInt(it.qty, 10);
-        if (!prod) throw new Error("أحد المنتجات لم يعد متاحاً، حدّث القائمة");
         if (!(qty >= 1 && qty <= 20)) throw new Error("كمية غير صحيحة");
+        wanted[it.product_id] = (wanted[it.product_id] || 0) + qty;
+      });
+      Object.keys(wanted).forEach(function (id) {
+        var prod = s.products.find(function (x) { return x.id === id && x.is_active; });
+        var qty = wanted[id];
+        if (!prod) throw new Error("أحد المنتجات لم يعد متاحاً، حدّث القائمة");
+        if (qty > 20) throw new Error("كمية غير صحيحة");
+        if (prod.stock == null) prod.stock = 20;
+        if (prod.stock <= 0) throw new Error("انتهت كمية «" + prod.name + "»");
+        if (qty > prod.stock) throw new Error("المتبقي من «" + prod.name + "» هو " + prod.stock + " فقط");
         lines.push({ product_id: prod.id, name: prod.name, price: prod.price, qty: qty, line_total: prod.price * qty });
         subtotal += prod.price * qty;
+      });
+      lines.forEach(function (l) {
+        var prod = s.products.find(function (x) { return x.id === l.product_id; });
+        prod.stock -= l.qty;
       });
       var order = {
         id: uid("o"), public_code: Math.random().toString(36).slice(2, 7).toUpperCase(),
@@ -195,8 +207,10 @@
       if (!String(p.name || "").trim()) throw new Error("اكتب اسم المنتج");
       var price = Number(p.price);
       if (!(price >= 0 && price <= 100000)) throw new Error("اكتب سعراً صحيحاً");
+      var stock = parseInt(p.stock, 10);
+      if (!(stock >= 0 && stock <= 100000)) throw new Error("اكتب العدد المتبقي صحيحاً");
       var prod = { id: uid("p"), category_id: p.category_id, name: p.name.trim(),
-        description: (p.description || "").trim(), price: price,
+        description: (p.description || "").trim(), price: price, stock: stock,
         image_url: p.image_url || "", is_active: true };
       s.products.push(prod); saveState(s); return Promise.resolve(prod);
     },
@@ -210,6 +224,14 @@
       var s = loadState(); requireSession(s, token, ["admin"]);
       s.products = s.products.filter(function (x) { return x.id !== productId; });
       saveState(s); return Promise.resolve(true);
+    },
+    setProductStock: function (token, productId, stock) {
+      var s = loadState(); requireSession(s, token, ["admin"]);
+      stock = parseInt(stock, 10);
+      if (!(stock >= 0 && stock <= 100000)) throw new Error("اكتب العدد المتبقي صحيحاً");
+      var prod = s.products.find(function (x) { return x.id === productId; });
+      if (!prod) throw new Error("المنتج غير موجود");
+      prod.stock = stock; saveState(s); return Promise.resolve(prod);
     },
     setDeliveryFee: function (token, orderId, fee) {
       var s = loadState(); requireSession(s, token, ["delivery"]);
@@ -272,13 +294,16 @@
     },
     addProduct: function (token, p) {
       return rpc("cafe_add_product", { p_slug: SLUG, p_session_token: token, p_category_id: p.category_id,
-        p_name: p.name, p_description: p.description || "", p_price: Number(p.price), p_image_url: p.image_url || "" });
+        p_name: p.name, p_description: p.description || "", p_price: Number(p.price), p_image_url: p.image_url || "", p_stock: parseInt(p.stock, 10) || 0 });
     },
     setProductActive: function (token, productId, active) {
       return rpc("cafe_set_product_active", { p_slug: SLUG, p_session_token: token, p_product_id: productId, p_is_active: !!active });
     },
     deleteProduct: function (token, productId) {
       return rpc("cafe_delete_product", { p_slug: SLUG, p_session_token: token, p_product_id: productId });
+    },
+    setProductStock: function (token, productId, stock) {
+      return rpc("cafe_set_product_stock", { p_slug: SLUG, p_session_token: token, p_product_id: productId, p_stock: parseInt(stock, 10) });
     },
     setDeliveryFee: function (token, orderId, fee) {
       return rpc("cafe_set_delivery_fee", { p_slug: SLUG, p_session_token: token, p_order_id: orderId, p_fee: Number(fee) });

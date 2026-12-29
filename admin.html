@@ -18,7 +18,7 @@
 </div></header>
 
 <main class="wrap">
-  <section id="viewLogin">
+  <section id="viewLogin" class="hidden">
     <div class="login-wrap"><div class="login-card">
       <div class="mark"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
       <h2 id="loginTitle">إنشاء حساب المدير</h2>
@@ -56,7 +56,7 @@
       <span class="admin-actions">
         <a class="mini" href="index.html" target="_blank" rel="noopener">رؤية موقع العميل</a>
         <a class="mini gold" href="delivery.html" target="_blank" rel="noopener">واجهة التوصيل</a>
-        <button type="button" class="mini danger" onclick="logout()">تسجيل الخروج</button>
+        <button type="button" class="mini danger" id="logoutBtn" onclick="logout()">تسجيل الخروج</button>
       </span></div>
     <div class="sound-bar"><button type="button" class="sound-btn" id="soundBtn" onclick="CafeUI.Sound.toggle(this)">🔔 تفعيل صوت التنبيه</button>
       <span class="hint">المتصفح لا يشغّل الصوت إلا بعد ضغطة أولى؛ فعّل الصوت مرة واحدة واترك الصفحة مفتوحة، فيرن عند وصول طلب جديد.</span></div>
@@ -148,15 +148,12 @@
 var esc = CafeUI.esc, money = CafeUI.money;
 CafeUI.demoBanner();
 function demoNote(hasAccount) {
-  if (!CafeAPI.isDemo) return;
-  var n = document.getElementById("demoLoginNote");
-  n.classList.remove("hidden");
-  n.innerHTML = hasAccount
-    ? "وضع تجريبي — غير مرتبط: حساب المدير منشأ على هذا الجهاز، ادخل ببريدك وكلمة سرك. رقم الدخول التجريبي أُلغي ولا يعمل ثانية."
-    : "وضع تجريبي — غير مرتبط: رقم الدخول التجريبي للتجربة فقط هو <bdi dir=\"ltr\"><b>" + CafeAPI.demoSetupCode + "</b></bdi> — جرّب رقماً خاطئاً أولاً لترى أنه يُرفض، ثم أنشئ حسابك ببريدك وكلمة سرك.";
-  document.getElementById("demoResetBtn").classList.remove("hidden");
+  /* التجريبي مفتوح مباشرة لأسوم دون أي دخول حتى انتهاء البرمجة؛
+     شاشة إنشاء حساب المدير تظهر في الوضع الحي المرتبط فقط. */
 }
 function showAuth(hasAccount) {
+  document.getElementById("viewLogin").classList.remove("hidden");
+  document.getElementById("viewAdmin").classList.add("hidden");
   document.getElementById("setupForm").classList.toggle("hidden", hasAccount);
   document.getElementById("loginForm").classList.toggle("hidden", !hasAccount);
   document.getElementById("loginTitle").textContent = hasAccount ? "دخول إدارة المقهى" : "إنشاء حساب المدير";
@@ -169,6 +166,13 @@ function enterAdmin(r) {
   session = r.session_token;
   sessionStorage.setItem(SESSION_KEY, session);
   seenIds = null; showAdmin(true); buildQr(); refresh();
+}
+var demoReopened = false;
+function openDemoAdmin() {
+  /* نسخة أسوم التجريبية: تفتح على اللوحة مباشرة دون رمز/بريد/كلمة سر */
+  document.getElementById("logoutBtn").classList.add("hidden");
+  return CafeAPI.demoAdminSession().then(enterAdmin)
+    .catch(function () { showAuth(false); });
 }
 var SESSION_KEY = "silinkafe_admin_session";
 var session = sessionStorage.getItem(SESSION_KEY) || "";
@@ -221,6 +225,14 @@ document.getElementById("demoResetBtn").addEventListener("click", function () {
   CafeAPI.demoResetManager().then(function () { showAuth(false); CafeUI.toast("أعد التجربة برقم الدخول التجريبي"); });
 });
 function logout() {
+  if (CafeAPI.isDemo) {
+    /* التجريبي لا يُقفل حتى انتهاء البرمجة؛ جلسة جديدة وفتح مباشر مرة واحدة */
+    if (demoReopened) { showAdmin(true); return; }
+    demoReopened = true;
+    session = ""; sessionStorage.removeItem(SESSION_KEY);
+    openDemoAdmin();
+    return;
+  }
   CafeAPI.staffLogout(session).catch(function () {});
   session = ""; sessionStorage.removeItem(SESSION_KEY); showAdmin(false); showAuth(true);
 }
@@ -381,12 +393,17 @@ function copyQrLink() {
   if (navigator.clipboard) navigator.clipboard.writeText(menuUrl()).then(function () { CafeUI.toast("نُسخ رابط القائمة"); });
 }
 
-CafeAPI.adminStatus().then(function (st) {
-  if (st.cafe_name) document.getElementById("cafeName").textContent = st.cafe_name;
-  showAuth(!!st.has_account);
-  if (session && st.has_account) { showAdmin(true); buildQr(); refresh(); }
-  else if (session && !st.has_account) { session = ""; sessionStorage.removeItem(SESSION_KEY); }
-}).catch(function () { showAuth(true); });
+if (CafeAPI.isDemo) {
+  openDemoAdmin(); /* مباشرة إلى اللوحة، دون أي خانة دخول */
+} else {
+  /* الوضع الحي: إنشاء حساب المدير بالرمز والبريد وكلمة السر، ثم الدخول بهما */
+  CafeAPI.adminStatus().then(function (st) {
+    if (st.cafe_name) document.getElementById("cafeName").textContent = st.cafe_name;
+    showAuth(!!st.has_account);
+    if (session && st.has_account) { showAdmin(true); buildQr(); refresh(); }
+    else if (session && !st.has_account) { session = ""; sessionStorage.removeItem(SESSION_KEY); }
+  }).catch(function () { showAuth(true); });
+}
 setInterval(refresh, 5000);
 </script>
 </body>

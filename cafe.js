@@ -9,8 +9,10 @@
   var DEMO = !(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY);
   var DAY = 24 * 60 * 60 * 1000;
   var LS_KEY = "silinkafe_demo_v1";
-  /* رقم دخول تجريبي معلن للوضع المحلي فقط؛ في الوضع الحي الرقم الحقيقي
-     مشفّر في قاعدة البيانات ولا يظهر في أي صفحة. */
+  /* الوضع التجريبي غير المرتبط: الإدارة مفتوحة مباشرة لأسوم دون رمز/بريد/
+     كلمة سر حتى انتهاء البرمجة والمراجعة (طلبها 2026-12-30). عند ملء
+     config والربط الحي يعود إنشاء حساب المدير بالرمز والبريد وكلمة السر،
+     والرمز الحقيقي مشفّر في قاعدة البيانات ولا يظهر في أي صفحة. */
   var DEMO_SETUP_CODE = "135790";
 
   function esc(s) {
@@ -195,7 +197,15 @@
     },
     adminStatus: function () {
       var s = loadState(); cleanup(s); saveState(s);
-      return Promise.resolve({ has_account: !!s.manager, cafe_name: s.cafe.name });
+      return Promise.resolve({ has_account: !!s.manager, demo_open: true, cafe_name: s.cafe.name });
+    },
+    demoAdminSession: function () { /* تجريبي فقط: دخول مباشر لأسوم حتى انتهاء البرمجة */
+      var s = loadState(); cleanup(s);
+      var sess = { token: uid("s") + uid(""), role: "admin",
+        expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
+      s.sessions.push(sess); saveState(s);
+      return Promise.resolve({ session_token: sess.token, role: "admin",
+        expires_at: sess.expires_at, cafe_name: s.cafe.name });
     },
     adminSetup: function (setupCode, email, password) {
       var s = loadState(); cleanup(s);
@@ -384,14 +394,14 @@
   }
   var API = promisify(DEMO ? Demo : Live);
   API.isDemo = DEMO;
-  API.demoSetupCode = DEMO ? DEMO_SETUP_CODE : null;
+  API.demoSetupCode = null; /* لا رمز في التجريبي: الإدارة مفتوحة مباشرة لأسوم */
   API.slug = SLUG;
 
   function demoBanner() {
     if (!DEMO || typeof document === "undefined") return;
     var d = document.createElement("div");
     d.className = "demo-banner";
-    d.textContent = "وضع تجريبي — غير مرتبط: البيانات محلية على هذا الجهاز فقط، ولم تُنشر الصفحة بعد.";
+    d.textContent = "وضع تجريبي — غير مرتبط: نسخة أسوم حتى انتهاء البرمجة، والبيانات محلية على هذا الجهاز فقط.";
     document.body.insertBefore(d, document.body.firstChild);
   }
   function orderCard(o, opts) {

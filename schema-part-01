@@ -1,0 +1,250 @@
+      returning * into v_product;
+    if not found then
+      select * into v_product from public.products
+        where id = (v_item->>'product_id')::uuid and cafe_id = v_cafe.id and is_active;
+      if not found then raise exception 'أحد المنتجات لم يعد متاحاً، حدّث القائمة'; end if;
+      if v_product.stock <= 0 then raise exception 'انتهت كمية «%»', v_product.name; end if;
+      raise exception 'المتبقي من «%» هو % فقط', v_product.name, v_product.stock;
+    end if;
+    v_lines := v_lines || jsonb_build_object('product_id', v_product.id, 'name', v_product.name,
+      'price', v_product.price, 'qty', v_qty, 'line_total', v_product.price * v_qty);
+    v_subtotal := v_subtotal + v_product.price * v_qty;
+  end loop;
+
+  -- حد بسيط ضد الإغراق: 30 طلباً في الساعة من نفس رقم الهاتف لنفس المقهى
+  select count(*) into v_count from public.orders
+    where cafe_id = v_cafe.id and phone = trim(p_phone)
+      and created_at > now() - interval '1 hour';
+  if v_count >= 30 then raise exception 'طلبات كثيرة من هذا الرقم، حاول بعد قليل'; end if;
+
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  insert into public.orders(cafe_id, public_code, tracking_token_hash, customer_name, phone,
+      receiver_name, fulfilment, table_number, location_url, note, items, subtotal)
+  values (v_cafe.id, upper(substr(encode(extensions.gen_random_bytes(4),'hex'), 1, 5)),
+      public.cafe_hash_token(v_token), trim(p_customer_name), trim(p_phone),
+      left(trim(coalesce(p_receiver_name,'')), 80), p_fulfilment,
+      case when p_fulfilment='dine_in' then trim(p_table_number) end,
+      case when p_fulfilment='delivery' then left(trim(p_location_url), 500) end,
+      left(trim(coalesce(p_note,'')), 300), v_lines, v_subtotal)
+  returning * into v_order;
+
+  return public.cafe_order_json(v_order) || jsonb_build_object('tracking_token', v_token);
+end $$;
+
+create or replace function public.cafe_track_order(p_slug text, p_tracking_token text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_order public.orders;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select o.* into v_order from public.orders o
+    join public.cafes c on c.id = o.cafe_id
+    where c.slug = p_slug and c.is_active
+      and o.tracking_token_hash = public.cafe_hash_token(coalesce(p_tracking_token,''));
+  if not found then return null; end if;
+  return public.cafe_order_json(v_order);
+end $$;
+
+create or replace function public.cafe_admin_status(p_slug text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_cafe public.cafes;
+begin
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  return jsonb_build_object('cafe_name', v_cafe.name,
+    'has_account', exists (select 1 from public.cafe_managers where cafe_id = v_cafe.id));
+end $$;
+
+-- أول مرة فقط: رقم الدخول الذي أعطيناه للمدير + بريده + كلمة سر يحددها هو.
+-- عند النجاح يُمحى رقم الدخول نهائياً فلا يعمل ثانية، ويُفتح حسابه وحده.
+create or replace function public.cafe_admin_setup(
+  p_slug text, p_setup_code text, p_email text, p_password text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_cafe public.cafes; v_setup public.cafe_manager_setup;
+  v_email text := lower(trim(coalesce(p_email,'')));
+  v_manager public.cafe_managers; v_token text; v_expires timestamptz;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select * into v_cafe from public.cafes where slug = p_slug and is_active for update;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  if exists (select 1 from public.cafe_managers where cafe_id = v_cafe.id) then
+    raise exception 'حساب المدير منشأ من قبل، سجّل الدخول ببريدك وكلمة سرك';
+  end if;
+  if v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]{2,}$' then
+    raise exception 'اكتب بريداً إلكترونياً صحيحاً'; end if;
+  if char_length(coalesce(p_password,'')) < 8 then
+    raise exception 'كلمة السر يجب أن تكون 8 أحرف على الأقل'; end if;
+  select * into v_setup from public.cafe_manager_setup
+    where cafe_id = v_cafe.id for update;
+  if not found or v_setup.code_hash is null or v_setup.used_at is not null
+     or extensions.crypt(coalesce(p_setup_code,''), v_setup.code_hash) <> v_setup.code_hash then
+    raise exception 'رقم الدخول غير صحيح';
+  end if;
+  insert into public.cafe_managers(cafe_id, email, password_hash)
+  values (v_cafe.id, v_email, extensions.crypt(p_password, extensions.gen_salt('bf', 10)))
+  returning * into v_manager;
+  update public.cafe_manager_setup set code_hash = null, used_at = now()
+    where cafe_id = v_cafe.id;
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  v_expires := now() + interval '12 hours';
+  insert into public.staff_sessions(cafe_id, manager_id, role, token_hash, expires_at)
+  values (v_cafe.id, v_manager.id, 'admin', public.cafe_hash_token(v_token), v_expires);
+  return jsonb_build_object('session_token', v_token, 'role', 'admin',
+    'email', v_manager.email, 'expires_at', v_expires, 'cafe_name', v_cafe.name);
+exception when unique_violation then
+  raise exception 'هذا البريد الإلكتروني مستعمل في حساب مدير آخر';
+end $$;
+
+-- بعد إنشاء الحساب: الدخول بالبريد الإلكتروني وكلمة سر المدير فقط
+create or replace function public.cafe_admin_login(
+  p_slug text, p_email text, p_password text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_cafe public.cafes; v_manager public.cafe_managers;
+  v_token text; v_expires timestamptz;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  select * into v_manager from public.cafe_managers where cafe_id = v_cafe.id;
+  if not found then raise exception 'أنشئ حساب المدير أولاً برقم الدخول'; end if;
+  if lower(trim(coalesce(p_email,''))) <> v_manager.email
+     or extensions.crypt(coalesce(p_password,''), v_manager.password_hash) <> v_manager.password_hash then
+    raise exception 'البريد الإلكتروني أو كلمة السر غير صحيحة';
+  end if;
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  v_expires := now() + interval '12 hours';
+  insert into public.staff_sessions(cafe_id, manager_id, role, token_hash, expires_at)
+  values (v_cafe.id, v_manager.id, 'admin', public.cafe_hash_token(v_token), v_expires);
+  return jsonb_build_object('session_token', v_token, 'role', 'admin',
+    'email', v_manager.email, 'expires_at', v_expires, 'cafe_name', v_cafe.name);
+end $$;
+
+-- دخول التوصيل وحده بكلمة مروره؛ الإدارة بالبريد وكلمة سر المدير أعلاه
+create or replace function public.cafe_staff_login(p_slug text, p_role text, p_password text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_cafe public.cafes; v_hash text; v_token text; v_expires timestamptz;
+begin
+  perform public.cafe_cleanup_old_orders();
+  if p_role = 'admin' then
+    raise exception 'دخول الإدارة بالبريد الإلكتروني وكلمة سر المدير';
+  end if;
+  if p_role <> 'delivery' then raise exception 'دخول غير صحيح'; end if;
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  v_hash := v_cafe.delivery_password_hash;
+  if v_hash is null or extensions.crypt(coalesce(p_password,''), v_hash) <> v_hash then
+    raise exception 'كلمة المرور غير صحيحة';
+  end if;
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  v_expires := now() + interval '12 hours';
+  insert into public.staff_sessions(cafe_id, role, token_hash, expires_at)
+  values (v_cafe.id, p_role, public.cafe_hash_token(v_token), v_expires);
+  return jsonb_build_object('session_token', v_token, 'role', p_role,
+    'expires_at', v_expires, 'cafe_name', v_cafe.name);
+end $$;
+
+create or replace function public.cafe_staff_logout(p_slug text, p_session_token text)
+returns boolean language plpgsql security definer set search_path = public, extensions as $$
+begin
+  delete from public.staff_sessions s using public.cafes c
+    where c.id = s.cafe_id and c.slug = p_slug
+      and s.token_hash = public.cafe_hash_token(coalesce(p_session_token,''));
+  return true;
+end $$;
+
+create or replace function public.cafe_staff_orders(p_slug text, p_session_token text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_sess record;
+begin
+  select * into v_sess from public.cafe_require_session(p_slug, p_session_token, null);
+  return jsonb_build_object(
+    'role', v_sess.role, 'cafe_name', v_sess.cafe_name,
+    'orders', coalesce((select jsonb_agg(public.cafe_order_json(o) order by o.created_at desc)
+                        from public.orders o
+                        where o.cafe_id = v_sess.cafe_id
+                          and o.created_at > now() - interval '24 hours'
+                          and (v_sess.role <> 'delivery' or o.fulfilment = 'delivery')), '[]'::jsonb),
+    'categories', case when v_sess.role = 'admin' then coalesce(
+                        (select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'sort_order', sort_order)
+                                            order by sort_order, created_at)
+                         from public.categories where cafe_id = v_sess.cafe_id), '[]'::jsonb)
+                       else '[]'::jsonb end,
+    'products', case when v_sess.role = 'admin' then coalesce(
+                      (select jsonb_agg(jsonb_build_object('id', id, 'category_id', category_id, 'name', name,
+                                            'description', description, 'price', price, 'stock', stock, 'image_url', image_url,
+                                            'is_active', is_active) order by created_at)
+                       from public.products where cafe_id = v_sess.cafe_id), '[]'::jsonb)
+                     else '[]'::jsonb end);
+end $$;
+
+create or replace function public.cafe_staff_set_status(
+  p_slug text, p_session_token text, p_order_id uuid, p_status text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_sess record; v_order public.orders;
+begin
+  select * into v_sess from public.cafe_require_session(p_slug, p_session_token, array['admin']);
+  if p_status not in ('new','prep','ready') then raise exception 'حالة غير صحيحة'; end if;
+  update public.orders set status = p_status, updated_at = now()
+    where id = p_order_id and cafe_id = v_sess.cafe_id
+    returning * into v_order;
+  if not found then raise exception 'الطلب غير موجود أو حُذف'; end if;
+  return public.cafe_order_json(v_order);
+end $$;
+
+create or replace function public.cafe_add_category(p_slug text, p_session_token text, p_name text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_sess record; v_cat public.categories;
+begin
+  select * into v_sess from public.cafe_require_session(p_slug, p_session_token, array['admin']);
+  if char_length(trim(coalesce(p_name,''))) not between 2 and 60 then
+    raise exception 'اكتب اسم التصنيف'; end if;
+  insert into public.categories(cafe_id, name, sort_order)
+  values (v_sess.cafe_id, trim(p_name),
+          coalesce((select max(sort_order) + 1 from public.categories where cafe_id = v_sess.cafe_id), 1))
+  returning * into v_cat;
+  return jsonb_build_object('id', v_cat.id, 'name', v_cat.name, 'sort_order', v_cat.sort_order);
+end $$;
+
+create or replace function public.cafe_add_product(
+  p_slug text, p_session_token text, p_category_id uuid, p_name text,
+  p_description text, p_price numeric, p_image_url text, p_stock int default 0)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_sess record; v_prod public.products;
+begin
+  select * into v_sess from public.cafe_require_session(p_slug, p_session_token, array['admin']);
+  if not exists (select 1 from public.categories where id = p_category_id and cafe_id = v_sess.cafe_id) then
+    raise exception 'اختر تصنيفاً صحيحاً'; end if;
+  if char_length(trim(coalesce(p_name,''))) not between 1 and 80 then
+    raise exception 'اكتب اسم المنتج'; end if;
+  if p_price is null or p_price < 0 or p_price > 100000 then
+    raise exception 'اكتب سعراً صحيحاً'; end if;
+  if p_stock is null or p_stock < 0 or p_stock > 100000 then
+    raise exception 'اكتب العدد المتبقي صحيحاً'; end if;
+  if coalesce(p_image_url,'') <> '' and p_image_url !~ '^(data:image/|https://)'
+     or char_length(coalesce(p_image_url,'')) > 700000 then
+    raise exception 'صورة المنتج غير صحيحة أو كبيرة جداً'; end if;
+  insert into public.products(cafe_id, category_id, name, description, price, stock, image_url)
+  values (v_sess.cafe_id, p_category_id, trim(p_name),
+          left(trim(coalesce(p_description,'')), 300), p_price, p_stock, coalesce(p_image_url,''))
+  returning * into v_prod;
+  return jsonb_build_object('id', v_prod.id, 'category_id', v_prod.category_id, 'name', v_prod.name,
+    'description', v_prod.description, 'price', v_prod.price, 'stock', v_prod.stock,
+    'image_url', v_prod.image_url, 'is_active', v_prod.is_active);
+end $$;
+
+create or replace function public.cafe_set_product_active(
+  p_slug text, p_session_token text, p_product_id uuid, p_is_active boolean)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_sess record; v_prod public.products;
+begin
+  select * into v_sess from public.cafe_require_session(p_slug, p_session_token, array['admin']);
+  update public.products set is_active = coalesce(p_is_active, true)
+    where id = p_product_id and cafe_id = v_sess.cafe_id
+    returning * into v_prod;
+  if not found then raise exception 'المنتج غير موجود'; end if;
+  return jsonb_build_object('id', v_prod.id, 'is_active', v_prod.is_active);
+end $$;
+
+create or replace function public.cafe_set_product_stock(
+  p_slug text, p_session_token text, p_product_id uuid, p_stock int)

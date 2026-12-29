@@ -1,0 +1,250 @@
+-- =====================================================================
+-- قاعدة بيانات مواقع المقاهي (SILIN Kafe) — مشروع Supabase جديد منفصل تماماً
+-- لا يُشغَّل هذا الملف على مشاريع المُنّعَم أبداً.
+--
+-- قبل التشغيل: استبدل كل ظهور لعبارتي CHANGE_ME_... أدناه بـ:
+--   * رقم دخول أولي قوي نعطيه للمدير مرة واحدة لينشئ حسابه ببريده
+--     وكلمة سر يحددها هو؛ يُلغى الرقم فور إنشاء الحساب ولا يعمل ثانية.
+--   * كلمة مرور توصيل قوية لموظف التوصيل.
+-- لا تحفظ النسخة المعدّلة في أي مستودع (repo)؛ شغّلها في SQL Editor ثم احذفها.
+-- إن لم تُستبدل العبارتان يتوقف التنفيذ فوراً ولا يُنشأ شيء.
+-- =====================================================================
+
+do $$
+begin
+  if 'CHANGE_ME_MANAGER_SETUP_CODE' like 'CHANGE_ME%'
+     or 'CHANGE_ME_DELIVERY_PASSWORD' like 'CHANGE_ME%' then
+    raise exception 'استبدل عبارتي CHANGE_ME برقم دخول المدير وكلمة مرور التوصيل قبل التشغيل';
+  end if;
+end $$;
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- ---------------------------------------------------------------------
+-- الجداول
+-- ---------------------------------------------------------------------
+create table if not exists public.cafes (
+  id uuid primary key default gen_random_uuid(),
+  slug text not null unique check (slug ~ '^[a-z0-9-]{2,60}$'),
+  name text not null check (char_length(name) between 2 and 80),
+  delivery_password_hash text not null,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- لقواعد أُنشئت قبل حساب المدير بالبريد: كلمة مرور الإدارة القديمة لم تعد لازمة
+do $$ begin
+  if exists (select 1 from information_schema.columns
+             where table_schema='public' and table_name='cafes'
+               and column_name='admin_password_hash') then
+    alter table public.cafes alter column admin_password_hash drop not null;
+  end if;
+end $$;
+
+-- حساب مدير المقهى: ينشئه المدير بنفسه ببريده وكلمة سر يحددها هو
+create table if not exists public.cafe_managers (
+  id uuid primary key default gen_random_uuid(),
+  cafe_id uuid not null unique references public.cafes(id) on delete cascade,
+  email text not null check (email = lower(email)
+    and email ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]{2,}$'),
+  password_hash text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists idx_cafe_managers_email
+  on public.cafe_managers (lower(email));
+
+-- رقم الدخول الأولي: مشفّر bcrypt، أحادي الاستعمال، يُمحى عند إنشاء الحساب
+create table if not exists public.cafe_manager_setup (
+  cafe_id uuid primary key references public.cafes(id) on delete cascade,
+  code_hash text,
+  used_at timestamptz,
+  created_at timestamptz not null default now(),
+  check (code_hash is not null or used_at is not null)
+);
+
+create table if not exists public.categories (
+  id uuid primary key default gen_random_uuid(),
+  cafe_id uuid not null references public.cafes(id) on delete cascade,
+  name text not null check (char_length(name) between 2 and 60),
+  sort_order int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.products (
+  id uuid primary key default gen_random_uuid(),
+  cafe_id uuid not null references public.cafes(id) on delete cascade,
+  category_id uuid not null references public.categories(id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 80),
+  description text not null default '' check (char_length(description) <= 300),
+  price numeric(10,2) not null check (price >= 0 and price <= 100000),
+  stock int not null default 0 check (stock >= 0 and stock <= 100000),
+  image_url text not null default '' check (char_length(image_url) <= 700000),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.orders (
+  id uuid primary key default gen_random_uuid(),
+  cafe_id uuid not null references public.cafes(id) on delete cascade,
+  public_code text not null,
+  tracking_token_hash text not null unique,
+  customer_name text not null check (char_length(customer_name) between 2 and 80),
+  phone text not null check (phone ~ '^[0-9+ -]{7,20}$'),
+  receiver_name text not null default '' check (char_length(receiver_name) <= 80),
+  fulfilment text not null check (fulfilment in ('pickup','dine_in','delivery')),
+  table_number text check (table_number is null or char_length(table_number) between 1 and 20),
+  location_url text check (location_url is null or char_length(location_url) <= 500),
+  note text not null default '' check (char_length(note) <= 300),
+  items jsonb not null,
+  subtotal numeric(10,2) not null check (subtotal >= 0),
+  delivery_fee numeric(10,2) check (delivery_fee is null or (delivery_fee >= 0 and delivery_fee <= 100000)),
+  total numeric(12,2) generated always as (subtotal + coalesce(delivery_fee, 0)) stored,
+  status text not null default 'new' check (status in ('new','prep','ready')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (fulfilment <> 'dine_in' or table_number is not null),
+  check (fulfilment <> 'delivery' or location_url is not null)
+);
+
+create table if not exists public.staff_sessions (
+  id uuid primary key default gen_random_uuid(),
+  cafe_id uuid not null references public.cafes(id) on delete cascade,
+  manager_id uuid references public.cafe_managers(id) on delete cascade,
+  role text not null check (role in ('admin','delivery')),
+  token_hash text not null unique,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+
+alter table public.staff_sessions add column if not exists manager_id uuid
+  references public.cafe_managers(id) on delete cascade;
+
+-- لقواعد أُنشئت قبل إضافة المخزون:
+alter table public.products add column if not exists stock int not null default 0 check (stock >= 0 and stock <= 100000);
+
+create index if not exists idx_categories_cafe on public.categories(cafe_id, sort_order);
+create index if not exists idx_products_cafe on public.products(cafe_id, is_active);
+create index if not exists idx_orders_cafe_created on public.orders(cafe_id, created_at desc);
+create index if not exists idx_sessions_token on public.staff_sessions(token_hash);
+
+-- RLS مفعّل وبلا أي سياسة عامة: لا وصول مباشر للجداول إطلاقاً.
+-- الوصول الوحيد عبر دوال RPC أدناه (security definer).
+alter table public.cafes enable row level security;
+alter table public.cafe_managers enable row level security;
+alter table public.cafe_manager_setup enable row level security;
+alter table public.categories enable row level security;
+alter table public.products enable row level security;
+alter table public.orders enable row level security;
+alter table public.staff_sessions enable row level security;
+revoke all on public.cafes, public.cafe_managers, public.cafe_manager_setup,
+  public.categories, public.products, public.orders, public.staff_sessions
+  from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- دوال داخلية (لا تُمنح لأي دور عام)
+-- ---------------------------------------------------------------------
+create or replace function public.cafe_cleanup_old_orders()
+returns void language sql security definer set search_path = public, extensions as $$
+  delete from public.orders where created_at < now() - interval '24 hours';
+  delete from public.staff_sessions where expires_at < now();
+$$;
+revoke all on function public.cafe_cleanup_old_orders() from public, anon, authenticated;
+
+create or replace function public.cafe_hash_token(p_token text)
+returns text language sql immutable security definer set search_path = public, extensions as $$
+  select encode(extensions.digest(p_token, 'sha256'), 'hex');
+$$;
+revoke all on function public.cafe_hash_token(text) from public, anon, authenticated;
+
+create or replace function public.cafe_require_session(p_slug text, p_session_token text, p_roles text[])
+returns table(cafe_id uuid, cafe_name text, role text)
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform public.cafe_cleanup_old_orders();
+  return query
+    select c.id, c.name, s.role
+    from public.staff_sessions s
+    join public.cafes c on c.id = s.cafe_id
+    where c.slug = p_slug and c.is_active
+      and s.token_hash = public.cafe_hash_token(coalesce(p_session_token,''))
+      and s.expires_at > now()
+      and (p_roles is null or s.role = any(p_roles));
+  if not found then
+    raise exception 'انتهت الجلسة، سجّل الدخول من جديد';
+  end if;
+end $$;
+revoke all on function public.cafe_require_session(text, text, text[]) from public, anon, authenticated;
+
+create or replace function public.cafe_order_json(o public.orders)
+returns jsonb language sql immutable security definer set search_path = public, extensions as $$
+  select jsonb_build_object(
+    'id', o.id, 'public_code', o.public_code,
+    'customer_name', o.customer_name, 'phone', o.phone,
+    'receiver_name', o.receiver_name, 'fulfilment', o.fulfilment,
+    'table_number', o.table_number, 'location_url', o.location_url,
+    'note', o.note, 'items', o.items, 'subtotal', o.subtotal,
+    'delivery_fee', o.delivery_fee, 'total', o.total,
+    'status', o.status, 'created_at', o.created_at);
+$$;
+revoke all on function public.cafe_order_json(public.orders) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- RPCs العامة (anon) — كلها security definer مع تحقق كامل من المدخلات
+-- ---------------------------------------------------------------------
+create or replace function public.cafe_get_menu(p_slug text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_cafe public.cafes;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  return jsonb_build_object(
+    'cafe', jsonb_build_object('name', v_cafe.name, 'slug', v_cafe.slug),
+    'categories', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'sort_order', sort_order)
+                              order by sort_order, created_at)
+                            from public.categories where cafe_id = v_cafe.id), '[]'::jsonb),
+    'products', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'category_id', category_id, 'name', name,
+                              'description', description, 'price', price, 'stock', stock, 'image_url', image_url, 'is_active', is_active)
+                              order by created_at)
+                          from public.products where cafe_id = v_cafe.id and is_active), '[]'::jsonb));
+end $$;
+
+create or replace function public.cafe_create_order(
+  p_slug text, p_customer_name text, p_phone text, p_receiver_name text,
+  p_fulfilment text, p_table_number text, p_location_url text, p_note text, p_items jsonb)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_cafe public.cafes;
+  v_item jsonb; v_product public.products; v_qty int;
+  v_lines jsonb := '[]'::jsonb; v_subtotal numeric := 0;
+  v_token text; v_order public.orders; v_count int;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+
+  if char_length(trim(coalesce(p_customer_name,''))) < 2 or char_length(p_customer_name) > 80 then
+    raise exception 'اكتب اسم العميل'; end if;
+  if trim(coalesce(p_phone,'')) !~ '^[0-9+ -]{7,20}$' then
+    raise exception 'اكتب رقم هاتف صحيحاً'; end if;
+  if p_fulfilment not in ('pickup','dine_in','delivery') then
+    raise exception 'اختر طريقة الاستلام'; end if;
+  if p_fulfilment = 'dine_in' and char_length(trim(coalesce(p_table_number,''))) not between 1 and 20 then
+    raise exception 'رقم الطاولة إلزامي للطلب داخل الكافيه'; end if;
+  if p_fulfilment = 'delivery' and trim(coalesce(p_location_url,'')) !~ '^https?://.+' then
+    raise exception 'أضف رابط موقعك على الخريطة لطلب التوصيل'; end if;
+  if p_items is null or jsonb_typeof(p_items) <> 'array'
+     or jsonb_array_length(p_items) not between 1 and 50 then
+    raise exception 'اختر منتجاً واحداً على الأقل'; end if;
+
+  -- الأسعار تُحسب هنا من جدول products فقط؛ أي سعر يرسله العميل يُتجاهل.
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    v_qty := (v_item->>'qty')::int;
+    if v_qty is null or v_qty not between 1 and 20 then
+      raise exception 'كمية غير صحيحة'; end if;
+    -- خصم آمن وذري من المخزون: لا يُقبل طلب يتجاوز المتبقي،
+    -- والتحديث المشروط يمنع البيع الزائد عند تزامن الطلبات.
+    update public.products set stock = stock - v_qty
+      where id = (v_item->>'product_id')::uuid and cafe_id = v_cafe.id and is_active
+        and stock >= v_qty

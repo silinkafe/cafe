@@ -1,0 +1,136 @@
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_sess record; v_prod public.products;
+begin
+  select * into v_sess from public.cafe_require_session(p_slug, p_session_token, array['admin']);
+  if p_stock is null or p_stock < 0 or p_stock > 100000 then
+    raise exception 'اكتب العدد المتبقي صحيحاً'; end if;
+  update public.products set stock = p_stock
+    where id = p_product_id and cafe_id = v_sess.cafe_id
+    returning * into v_prod;
+  if not found then raise exception 'المنتج غير موجود'; end if;
+  return jsonb_build_object('id', v_prod.id, 'stock', v_prod.stock);
+end $$;
+
+create or replace function public.cafe_delete_product(
+  p_slug text, p_session_token text, p_product_id uuid)
+returns boolean language plpgsql security definer set search_path = public, extensions as $$
+declare v_sess record;
+begin
+  select * into v_sess from public.cafe_require_session(p_slug, p_session_token, array['admin']);
+  delete from public.products where id = p_product_id and cafe_id = v_sess.cafe_id;
+  if not found then raise exception 'المنتج غير موجود'; end if;
+  return true;
+end $$;
+
+-- قيمة التوصيل يثبّتها موظف التوصيل وحده، وتظهر فوراً للعميل في «طلباتي».
+create or replace function public.cafe_set_delivery_fee(
+  p_slug text, p_session_token text, p_order_id uuid, p_fee numeric)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_sess record; v_order public.orders;
+begin
+  select * into v_sess from public.cafe_require_session(p_slug, p_session_token, array['delivery']);
+  if p_fee is null or p_fee < 0 or p_fee > 100000 then
+    raise exception 'اكتب قيمة توصيل صحيحة'; end if;
+  update public.orders set delivery_fee = p_fee, updated_at = now()
+    where id = p_order_id and cafe_id = v_sess.cafe_id and fulfilment = 'delivery'
+    returning * into v_order;
+  if not found then raise exception 'طلب التوصيل غير موجود'; end if;
+  return public.cafe_order_json(v_order);
+end $$;
+
+-- منح التنفيذ لدور anon فقط (المفتاح العام)؛ الحماية داخل الدوال نفسها.
+revoke all on function public.cafe_get_menu(text) from public;
+revoke all on function public.cafe_create_order(text,text,text,text,text,text,text,text,jsonb) from public;
+revoke all on function public.cafe_track_order(text,text) from public;
+revoke all on function public.cafe_admin_status(text) from public;
+revoke all on function public.cafe_admin_setup(text,text,text,text) from public;
+revoke all on function public.cafe_admin_login(text,text,text) from public;
+revoke all on function public.cafe_staff_login(text,text,text) from public;
+revoke all on function public.cafe_staff_logout(text,text) from public;
+revoke all on function public.cafe_staff_orders(text,text) from public;
+revoke all on function public.cafe_staff_set_status(text,text,uuid,text) from public;
+revoke all on function public.cafe_add_category(text,text,text) from public;
+revoke all on function public.cafe_add_product(text,text,uuid,text,text,numeric,text,int) from public;
+revoke all on function public.cafe_set_product_active(text,text,uuid,boolean) from public;
+revoke all on function public.cafe_set_product_stock(text,text,uuid,int) from public;
+revoke all on function public.cafe_delete_product(text,text,uuid) from public;
+revoke all on function public.cafe_set_delivery_fee(text,text,uuid,numeric) from public;
+
+grant execute on function public.cafe_get_menu(text) to anon;
+grant execute on function public.cafe_create_order(text,text,text,text,text,text,text,text,jsonb) to anon;
+grant execute on function public.cafe_track_order(text,text) to anon;
+grant execute on function public.cafe_admin_status(text) to anon;
+grant execute on function public.cafe_admin_setup(text,text,text,text) to anon;
+grant execute on function public.cafe_admin_login(text,text,text) to anon;
+grant execute on function public.cafe_staff_login(text,text,text) to anon;
+grant execute on function public.cafe_staff_logout(text,text) to anon;
+grant execute on function public.cafe_staff_orders(text,text) to anon;
+grant execute on function public.cafe_staff_set_status(text,text,uuid,text) to anon;
+grant execute on function public.cafe_add_category(text,text,text) to anon;
+grant execute on function public.cafe_add_product(text,text,uuid,text,text,numeric,text,int) to anon;
+grant execute on function public.cafe_set_product_active(text,text,uuid,boolean) to anon;
+grant execute on function public.cafe_set_product_stock(text,text,uuid,int) to anon;
+grant execute on function public.cafe_delete_product(text,text,uuid) to anon;
+grant execute on function public.cafe_set_delivery_fee(text,text,uuid,numeric) to anon;
+
+-- ---------------------------------------------------------------------
+-- مقهى تجريبي «مقهى الدار» بأصنافه (slug يجب أن يطابق CAFE_SLUG في config.js)
+-- رقم الدخول وكلمة مرور التوصيل هنا هما نفسهما اللذان استبدلتهما أعلى الملف.
+-- ---------------------------------------------------------------------
+do $$
+declare
+  v_setup_code text := 'CHANGE_ME_MANAGER_SETUP_CODE';
+  v_delivery_password text := 'CHANGE_ME_DELIVERY_PASSWORD';
+  v_cafe_id uuid; v_hot uuid; v_cold uuid; v_sweets uuid;
+begin
+  if v_setup_code like 'CHANGE_ME%' or v_delivery_password like 'CHANGE_ME%' then
+    raise exception 'استبدل عبارتي CHANGE_ME برقم دخول المدير وكلمة مرور التوصيل قبل التشغيل';
+  end if;
+  if char_length(v_setup_code) < 8 or char_length(v_delivery_password) < 8 then
+    raise exception 'رقم الدخول وكلمة مرور التوصيل يجب أن يكونا 8 أحرف على الأقل';
+  end if;
+  if v_setup_code = v_delivery_password then
+    raise exception 'رقم دخول المدير يجب أن يختلف عن كلمة مرور التوصيل';
+  end if;
+
+  insert into public.cafes(slug, name, delivery_password_hash)
+  values ('dar-cafe', 'مقهى الدار',
+          extensions.crypt(v_delivery_password, extensions.gen_salt('bf', 10)))
+  on conflict (slug) do update
+    set name = excluded.name,
+        delivery_password_hash = excluded.delivery_password_hash
+  returning id into v_cafe_id;
+
+  -- رقم دخول المدير الأولي (يُعطى له مرة واحدة؛ يُلغى عند إنشاء حسابه).
+  -- إعادة تشغيل الملف لا تُحيي رقماً مستعملاً ولا تمس حساب مدير منشأ.
+  insert into public.cafe_manager_setup(cafe_id, code_hash)
+  values (v_cafe_id, extensions.crypt(v_setup_code, extensions.gen_salt('bf', 10)))
+  on conflict (cafe_id) do update
+    set code_hash = excluded.code_hash, used_at = null
+    where public.cafe_manager_setup.used_at is null
+      and not exists (select 1 from public.cafe_managers m
+                      where m.cafe_id = public.cafe_manager_setup.cafe_id);
+
+  if not exists (select 1 from public.categories where cafe_id = v_cafe_id) then
+    insert into public.categories(cafe_id, name, sort_order) values (v_cafe_id, 'مشروبات ساخنة', 1) returning id into v_hot;
+    insert into public.categories(cafe_id, name, sort_order) values (v_cafe_id, 'مشروبات باردة', 2) returning id into v_cold;
+    insert into public.categories(cafe_id, name, sort_order) values (v_cafe_id, 'حلويات', 3) returning id into v_sweets;
+    insert into public.products(cafe_id, category_id, name, description, price, stock) values
+      (v_cafe_id, v_hot, 'إسبريسو', 'قهوة مركزة غنية', 8, 20),
+      (v_cafe_id, v_hot, 'كابتشينو', 'حليب مبخر ورغوة كثيفة', 12, 20),
+      (v_cafe_id, v_hot, 'لاتيه بالكراميل', 'حليب وكراميل وقهوة', 14, 15),
+      (v_cafe_id, v_cold, 'آيس لاتيه', 'قهوة باردة بالحليب والثلج', 13, 15),
+      (v_cafe_id, v_cold, 'عصير برتقال طازج', 'يُعصر عند الطلب', 10, 12),
+      (v_cafe_id, v_sweets, 'تشيز كيك', 'قطعة تشيز كيك بالتوت', 15, 8),
+      (v_cafe_id, v_sweets, 'كرواسون بالزبدة', 'يُخبز يومياً', 7, 10);
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- اختياري: حذف مجدول كل ساعة عبر pg_cron (الحذف يعمل أصلاً داخل RPCs).
+-- فعّل إضافة pg_cron من لوحة Supabase أولاً، ثم أزل التعليق:
+-- create extension if not exists pg_cron;
+-- select cron.schedule('cafe-cleanup', '0 * * * *',
+--   $$delete from public.orders where created_at < now() - interval '24 hours';
+--     delete from public.staff_sessions where expires_at < now();$$);
+-- ---------------------------------------------------------------------

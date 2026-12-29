@@ -284,9 +284,7 @@ function render() {
   if (cur) sel.value = cur;
 
   document.getElementById("manageList").innerHTML = products.map(function (p) {
-    var thumb = p.image_url
-      ? '<img class="thumb" src="' + esc(p.image_url) + '" alt="">'
-      : '<span class="thumb noimg">' + esc((p.name || "؟").charAt(0)) + "</span>";
+    var thumb = '<img class="thumb" src="' + esc(CafeUI.productImage(p)) + '" alt="" onerror="this.onerror=null;this.src=\'images/cafe.png\'">';
     return '<div class="mng-row' + (p.is_active ? "" : " hidden-item") + '">' + thumb
       + '<div class="info"><b>' + esc(p.name) + "</b><small>" + esc(catName(p.category_id)) + " — " + money(p.price)
       + (p.is_active ? "" : " — مخفي") + ((p.stock != null ? p.stock : 20) <= 0 ? " — انتهت الكمية" : "") + "</small>"

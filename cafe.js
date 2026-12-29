@@ -37,6 +37,30 @@
   };
   var FULFIL = { pickup: "استلام من المحل", dine_in: "داخل الكافيه", delivery: "توصيل" };
 
+  /* صورة المنتج: صورة الإدارة إن وُجدت، وإلا مطابقة بالاسم/الكلمات
+     حتى تظهر صورة لكل منتج حي مهما اختلف اسمه عن النموذج. */
+  function productImage(p) {
+    if (!p) return "";
+    if (p.image_url) return p.image_url;
+    var n = String(p.name || "") + " " + String(p.description || "");
+    n = n.replace(/[إأآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").toLowerCase();
+    var rules = [
+      [/كرواسون|croissant/, "images/croissant.png"],
+      [/تشيز|cheesecake/, "images/cheesecake.png"],
+      [/كيك|حلو|حلويات|تيراميسو|براوني|كوكيز|مافن|دونات/, "images/cheesecake.png"],
+      [/عصير|برتقال|ليمون|مانجو|فراوله|سموذي|juice/, "images/orange.png"],
+      [/ايس|مثلج|بارد|iced|موهيتو|فرابتشينو|فرابيه/, "images/iced.png"],
+      [/كراميل|caramel/, "images/caramel.png"],
+      [/كابتشينو|cappuccino/, "images/cappuccino.png"],
+      [/قهوه عربيه|عربي|دله|فنجان/, "images/arabic.png"],
+      [/اسبريسو|espresso|امريكانو|americano/, "images/espresso.png"],
+      [/لاتيه|latte|موكا|mocha|فلات وايت/, "images/latte.png"],
+      [/قهوه|coffee|نسكافيه|كاكاو|هوت شوكلت|شاي|tea/, "images/espresso.png"]
+    ];
+    for (var i = 0; i < rules.length; i++) if (rules[i][0].test(n)) return rules[i][1];
+    return "images/cafe.png";
+  }
+
   /* ---------- صوت التنبيه (يحتاج ضغطة أولى من المستخدم) ---------- */
   var Sound = {
     ctx: null, on: false,
@@ -456,6 +480,7 @@
 
   global.CafeAPI = API;
   global.CafeUI = { esc: esc, money: money, toast: toast, STATUS: STATUS, FULFIL: FULFIL,
-    Sound: Sound, demoBanner: demoBanner, orderCard: orderCard, bindCopyButtons: bindCopyButtons, DAY: DAY };
+    Sound: Sound, demoBanner: demoBanner, orderCard: orderCard, bindCopyButtons: bindCopyButtons,
+    productImage: productImage, DAY: DAY };
   if (typeof module !== "undefined" && module.exports) module.exports = { CafeAPI: API, CafeUI: global.CafeUI };
 })(typeof window !== "undefined" ? window : globalThis);

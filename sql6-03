@@ -1,0 +1,106 @@
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  if exists (select 1 from public.cafe_managers where cafe_id = v_cafe.id) then
+    raise exception 'حساب المدير منشأ من قبل، سجّل الدخول ببريدك وكلمة سرك';
+  end if;
+  if v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]{2,}$' then
+    raise exception 'اكتب بريداً إلكترونياً صحيحاً'; end if;
+  if char_length(coalesce(p_password,'')) < 8 then
+    raise exception 'كلمة السر يجب أن تكون 8 أحرف على الأقل'; end if;
+  select * into v_setup from public.cafe_manager_setup
+    where cafe_id = v_cafe.id for update;
+  if not found or v_setup.code_hash is null or v_setup.used_at is not null
+     or extensions.crypt(coalesce(p_setup_code,''), v_setup.code_hash) <> v_setup.code_hash then
+    raise exception 'رقم الدخول غير صحيح';
+  end if;
+  insert into public.cafe_managers(cafe_id, email, password_hash)
+  values (v_cafe.id, v_email, extensions.crypt(p_password, extensions.gen_salt('bf', 10)))
+  returning * into v_manager;
+  update public.cafe_manager_setup set code_hash = null, used_at = now()
+    where cafe_id = v_cafe.id;
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  v_expires := now() + interval '12 hours';
+  insert into public.staff_sessions(cafe_id, manager_id, role, token_hash, expires_at)
+  values (v_cafe.id, v_manager.id, 'admin', public.cafe_hash_token(v_token), v_expires);
+  return jsonb_build_object('session_token', v_token, 'role', 'admin',
+    'email', v_manager.email, 'expires_at', v_expires, 'cafe_name', v_cafe.name);
+exception when unique_violation then
+  raise exception 'هذا البريد الإلكتروني مستعمل في حساب مدير آخر';
+end $$;
+
+-- بعد إنشاء الحساب: الدخول بالبريد الإلكتروني وكلمة سر المدير فقط
+create or replace function public.cafe_admin_login(
+  p_slug text, p_email text, p_password text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_cafe public.cafes; v_manager public.cafe_managers;
+  v_token text; v_expires timestamptz;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  select * into v_manager from public.cafe_managers where cafe_id = v_cafe.id;
+  if not found then raise exception 'أنشئ حساب المدير أولاً برقم الدخول'; end if;
+  if lower(trim(coalesce(p_email,''))) <> v_manager.email
+     or extensions.crypt(coalesce(p_password,''), v_manager.password_hash) <> v_manager.password_hash then
+    raise exception 'البريد الإلكتروني أو كلمة السر غير صحيحة';
+  end if;
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  v_expires := now() + interval '12 hours';
+  insert into public.staff_sessions(cafe_id, manager_id, role, token_hash, expires_at)
+  values (v_cafe.id, v_manager.id, 'admin', public.cafe_hash_token(v_token), v_expires);
+  return jsonb_build_object('session_token', v_token, 'role', 'admin',
+    'email', v_manager.email, 'expires_at', v_expires, 'cafe_name', v_cafe.name);
+end $$;
+
+-- دخول التوصيل وحده بكلمة مروره؛ الإدارة بالبريد وكلمة سر المدير أعلاه
+create or replace function public.cafe_staff_login(p_slug text, p_role text, p_password text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_cafe public.cafes; v_hash text; v_token text; v_expires timestamptz;
+begin
+  perform public.cafe_cleanup_old_orders();
+  if p_role = 'admin' then
+    raise exception 'دخول الإدارة بالبريد الإلكتروني وكلمة سر المدير';
+  end if;
+  if p_role <> 'delivery' then raise exception 'دخول غير صحيح'; end if;
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  v_hash := v_cafe.delivery_password_hash;
+  if v_hash is null or extensions.crypt(coalesce(p_password,''), v_hash) <> v_hash then
+    raise exception 'كلمة المرور غير صحيحة';
+  end if;
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  v_expires := now() + interval '12 hours';
+  insert into public.staff_sessions(cafe_id, role, token_hash, expires_at)
+  values (v_cafe.id, p_role, public.cafe_hash_token(v_token), v_expires);
+  return jsonb_build_object('session_token', v_token, 'role', p_role,
+    'expires_at', v_expires, 'cafe_name', v_cafe.name);
+end $$;
+
+create or replace function public.cafe_staff_logout(p_slug text, p_session_token text)
+returns boolean language plpgsql security definer set search_path = public, extensions as $$
+begin
+  delete from public.staff_sessions s using public.cafes c
+    where c.id = s.cafe_id and c.slug = p_slug
+      and s.token_hash = public.cafe_hash_token(coalesce(p_session_token,''));
+  return true;
+end $$;
+
+create or replace function public.cafe_staff_orders(p_slug text, p_session_token text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_sess record;
+begin
+  select * into v_sess from public.cafe_require_session(p_slug, p_session_token, null);
+  return jsonb_build_object(
+    'role', v_sess.role, 'cafe_name', v_sess.cafe_name,
+    'orders', coalesce((select jsonb_agg(public.cafe_order_json(o) order by o.created_at desc)
+                        from public.orders o
+                        where o.cafe_id = v_sess.cafe_id
+                          and o.created_at > now() - interval '24 hours'
+                          and (v_sess.role <> 'delivery' or o.fulfilment = 'delivery')), '[]'::jsonb),
+    'categories', case when v_sess.role = 'admin' then coalesce(
+                        (select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'sort_order', sort_order)
+                                            order by sort_order, created_at)
+                         from public.categories where cafe_id = v_sess.cafe_id), '[]'::jsonb)
+                       else '[]'::jsonb end,
+    'products', case when v_sess.role = 'admin' then coalesce(
+                      (select jsonb_agg(jsonb_build_object('id', id, 'category_id', category_id, 'name', name,

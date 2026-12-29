@@ -1,0 +1,106 @@
+create or replace function public.cafe_create_order(
+  p_slug text, p_customer_name text, p_phone text, p_receiver_name text,
+  p_fulfilment text, p_table_number text, p_location_url text, p_note text, p_items jsonb)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_cafe public.cafes;
+  v_item jsonb; v_product public.products; v_qty int;
+  v_lines jsonb := '[]'::jsonb; v_subtotal numeric := 0;
+  v_token text; v_order public.orders; v_count int;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+
+  if char_length(trim(coalesce(p_customer_name,''))) < 2 or char_length(p_customer_name) > 80 then
+    raise exception 'اكتب اسم العميل'; end if;
+  if trim(coalesce(p_phone,'')) !~ '^[0-9+ -]{7,20}$' then
+    raise exception 'اكتب رقم هاتف صحيحاً'; end if;
+  if p_fulfilment not in ('pickup','dine_in','delivery') then
+    raise exception 'اختر طريقة الاستلام'; end if;
+  if p_fulfilment = 'dine_in' and char_length(trim(coalesce(p_table_number,''))) not between 1 and 20 then
+    raise exception 'رقم الطاولة إلزامي للطلب داخل الكافيه'; end if;
+  if p_fulfilment = 'delivery' and trim(coalesce(p_location_url,'')) !~ '^https?://.+' then
+    raise exception 'أضف رابط موقعك على الخريطة لطلب التوصيل'; end if;
+  if p_items is null or jsonb_typeof(p_items) <> 'array'
+     or jsonb_array_length(p_items) not between 1 and 50 then
+    raise exception 'اختر منتجاً واحداً على الأقل'; end if;
+
+  -- الأسعار تُحسب هنا من جدول products فقط؛ أي سعر يرسله العميل يُتجاهل.
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    v_qty := (v_item->>'qty')::int;
+    if v_qty is null or v_qty not between 1 and 20 then
+      raise exception 'كمية غير صحيحة'; end if;
+    -- خصم آمن وذري من المخزون: لا يُقبل طلب يتجاوز المتبقي،
+    -- والتحديث المشروط يمنع البيع الزائد عند تزامن الطلبات.
+    update public.products set stock = stock - v_qty
+      where id = (v_item->>'product_id')::uuid and cafe_id = v_cafe.id and is_active
+        and stock >= v_qty
+      returning * into v_product;
+    if not found then
+      select * into v_product from public.products
+        where id = (v_item->>'product_id')::uuid and cafe_id = v_cafe.id and is_active;
+      if not found then raise exception 'أحد المنتجات لم يعد متاحاً، حدّث القائمة'; end if;
+      if v_product.stock <= 0 then raise exception 'انتهت كمية «%»', v_product.name; end if;
+      raise exception 'المتبقي من «%» هو % فقط', v_product.name, v_product.stock;
+    end if;
+    v_lines := v_lines || jsonb_build_object('product_id', v_product.id, 'name', v_product.name,
+      'price', v_product.price, 'qty', v_qty, 'line_total', v_product.price * v_qty);
+    v_subtotal := v_subtotal + v_product.price * v_qty;
+  end loop;
+
+  -- حد بسيط ضد الإغراق: 30 طلباً في الساعة من نفس رقم الهاتف لنفس المقهى
+  select count(*) into v_count from public.orders
+    where cafe_id = v_cafe.id and phone = trim(p_phone)
+      and created_at > now() - interval '1 hour';
+  if v_count >= 30 then raise exception 'طلبات كثيرة من هذا الرقم، حاول بعد قليل'; end if;
+
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  insert into public.orders(cafe_id, public_code, tracking_token_hash, customer_name, phone,
+      receiver_name, fulfilment, table_number, location_url, note, items, subtotal)
+  values (v_cafe.id, upper(substr(encode(extensions.gen_random_bytes(4),'hex'), 1, 5)),
+      public.cafe_hash_token(v_token), trim(p_customer_name), trim(p_phone),
+      left(trim(coalesce(p_receiver_name,'')), 80), p_fulfilment,
+      case when p_fulfilment='dine_in' then trim(p_table_number) end,
+      case when p_fulfilment='delivery' then left(trim(p_location_url), 500) end,
+      left(trim(coalesce(p_note,'')), 300), v_lines, v_subtotal)
+  returning * into v_order;
+
+  return public.cafe_order_json(v_order) || jsonb_build_object('tracking_token', v_token);
+end $$;
+
+create or replace function public.cafe_track_order(p_slug text, p_tracking_token text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_order public.orders;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select o.* into v_order from public.orders o
+    join public.cafes c on c.id = o.cafe_id
+    where c.slug = p_slug and c.is_active
+      and o.tracking_token_hash = public.cafe_hash_token(coalesce(p_tracking_token,''));
+  if not found then return null; end if;
+  return public.cafe_order_json(v_order);
+end $$;
+
+create or replace function public.cafe_admin_status(p_slug text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_cafe public.cafes;
+begin
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  return jsonb_build_object('cafe_name', v_cafe.name,
+    'has_account', exists (select 1 from public.cafe_managers where cafe_id = v_cafe.id));
+end $$;
+
+-- أول مرة فقط: رقم الدخول الذي أعطيناه للمدير + بريده + كلمة سر يحددها هو.
+-- عند النجاح يُمحى رقم الدخول نهائياً فلا يعمل ثانية، ويُفتح حسابه وحده.
+create or replace function public.cafe_admin_setup(
+  p_slug text, p_setup_code text, p_email text, p_password text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_cafe public.cafes; v_setup public.cafe_manager_setup;
+  v_email text := lower(trim(coalesce(p_email,'')));
+  v_manager public.cafe_managers; v_token text; v_expires timestamptz;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select * into v_cafe from public.cafes where slug = p_slug and is_active for update;

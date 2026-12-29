@@ -1,0 +1,106 @@
+  check (fulfilment <> 'delivery' or location_url is not null)
+);
+
+create table if not exists public.staff_sessions (
+  id uuid primary key default gen_random_uuid(),
+  cafe_id uuid not null references public.cafes(id) on delete cascade,
+  manager_id uuid references public.cafe_managers(id) on delete cascade,
+  role text not null check (role in ('admin','delivery')),
+  token_hash text not null unique,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+
+alter table public.staff_sessions add column if not exists manager_id uuid
+  references public.cafe_managers(id) on delete cascade;
+
+-- لقواعد أُنشئت قبل إضافة المخزون:
+alter table public.products add column if not exists stock int not null default 0 check (stock >= 0 and stock <= 100000);
+
+create index if not exists idx_categories_cafe on public.categories(cafe_id, sort_order);
+create index if not exists idx_products_cafe on public.products(cafe_id, is_active);
+create index if not exists idx_orders_cafe_created on public.orders(cafe_id, created_at desc);
+create index if not exists idx_sessions_token on public.staff_sessions(token_hash);
+
+-- RLS مفعّل وبلا أي سياسة عامة: لا وصول مباشر للجداول إطلاقاً.
+-- الوصول الوحيد عبر دوال RPC أدناه (security definer).
+alter table public.cafes enable row level security;
+alter table public.cafe_managers enable row level security;
+alter table public.cafe_manager_setup enable row level security;
+alter table public.categories enable row level security;
+alter table public.products enable row level security;
+alter table public.orders enable row level security;
+alter table public.staff_sessions enable row level security;
+revoke all on public.cafes, public.cafe_managers, public.cafe_manager_setup,
+  public.categories, public.products, public.orders, public.staff_sessions
+  from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- دوال داخلية (لا تُمنح لأي دور عام)
+-- ---------------------------------------------------------------------
+create or replace function public.cafe_cleanup_old_orders()
+returns void language sql security definer set search_path = public, extensions as $$
+  delete from public.orders where created_at < now() - interval '24 hours';
+  delete from public.staff_sessions where expires_at < now();
+$$;
+revoke all on function public.cafe_cleanup_old_orders() from public, anon, authenticated;
+
+create or replace function public.cafe_hash_token(p_token text)
+returns text language sql immutable security definer set search_path = public, extensions as $$
+  select encode(extensions.digest(p_token, 'sha256'), 'hex');
+$$;
+revoke all on function public.cafe_hash_token(text) from public, anon, authenticated;
+
+create or replace function public.cafe_require_session(p_slug text, p_session_token text, p_roles text[])
+returns table(cafe_id uuid, cafe_name text, role text)
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform public.cafe_cleanup_old_orders();
+  return query
+    select c.id, c.name, s.role
+    from public.staff_sessions s
+    join public.cafes c on c.id = s.cafe_id
+    where c.slug = p_slug and c.is_active
+      and s.token_hash = public.cafe_hash_token(coalesce(p_session_token,''))
+      and s.expires_at > now()
+      and (p_roles is null or s.role = any(p_roles));
+  if not found then
+    raise exception 'انتهت الجلسة، سجّل الدخول من جديد';
+  end if;
+end $$;
+revoke all on function public.cafe_require_session(text, text, text[]) from public, anon, authenticated;
+
+create or replace function public.cafe_order_json(o public.orders)
+returns jsonb language sql immutable security definer set search_path = public, extensions as $$
+  select jsonb_build_object(
+    'id', o.id, 'public_code', o.public_code,
+    'customer_name', o.customer_name, 'phone', o.phone,
+    'receiver_name', o.receiver_name, 'fulfilment', o.fulfilment,
+    'table_number', o.table_number, 'location_url', o.location_url,
+    'note', o.note, 'items', o.items, 'subtotal', o.subtotal,
+    'delivery_fee', o.delivery_fee, 'total', o.total,
+    'status', o.status, 'created_at', o.created_at);
+$$;
+revoke all on function public.cafe_order_json(public.orders) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- RPCs العامة (anon) — كلها security definer مع تحقق كامل من المدخلات
+-- ---------------------------------------------------------------------
+create or replace function public.cafe_get_menu(p_slug text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_cafe public.cafes;
+begin
+  perform public.cafe_cleanup_old_orders();
+  select * into v_cafe from public.cafes where slug = p_slug and is_active;
+  if not found then raise exception 'المقهى غير موجود'; end if;
+  return jsonb_build_object(
+    'cafe', jsonb_build_object('name', v_cafe.name, 'slug', v_cafe.slug),
+    'categories', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'sort_order', sort_order)
+                              order by sort_order, created_at)
+                            from public.categories where cafe_id = v_cafe.id), '[]'::jsonb),
+    'products', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'category_id', category_id, 'name', name,
+                              'description', description, 'price', price, 'stock', stock, 'image_url', image_url, 'is_active', is_active)
+                              order by created_at)
+                          from public.products where cafe_id = v_cafe.id and is_active), '[]'::jsonb));
+end $$;
+

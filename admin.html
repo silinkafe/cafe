@@ -45,12 +45,13 @@
 
       <form id="loginForm" class="hidden" novalidate>
         <label for="adminEmail">البريد الإلكتروني</label>
-        <input id="adminEmail" type="email" dir="ltr" placeholder="name@example.com" autocomplete="email">
+        <input id="adminEmail" type="text" inputmode="email" dir="ltr" placeholder="SILIN" autocomplete="email">
         <label for="adminPass">كلمة السر</label>
         <input id="adminPass" type="password" placeholder="اكتب كلمة سرك" autocomplete="current-password">
         <p class="err" id="loginErr" role="alert"></p>
         <button class="btn" type="submit" id="loginBtn">دخول</button>
       </form>
+      <p class="fee-note hidden" id="showcaseHint">للعرض: اكتب في مكان البريد الإلكتروني <b dir="ltr">SILIN</b> وكلمة السر <b dir="ltr">123456789</b></p>
       <p class="fee-note hidden" id="demoLoginNote"></p>
       <button type="button" class="btn ghost hidden" id="demoResetBtn">إعادة التجربة من جديد (تجريبي فقط)</button>
       <a class="btn ghost" href="index.html">عودة إلى موقع العميل</a>
@@ -158,10 +159,13 @@ function demoNote(hasAccount) {
      شاشة إنشاء حساب المدير تظهر في الوضع الحي المرتبط فقط. */
 }
 function showAuth(hasAccount) {
+  /* دخول العرض المؤقت: شاشة الدخول مباشرة مع التلميح، دون إنشاء حساب */
+  if (CafeAPI.showcaseLogin) hasAccount = true;
   document.getElementById("viewLogin").classList.remove("hidden");
   document.getElementById("viewAdmin").classList.add("hidden");
   document.getElementById("setupForm").classList.toggle("hidden", hasAccount);
   document.getElementById("loginForm").classList.toggle("hidden", !hasAccount);
+  document.getElementById("showcaseHint").classList.toggle("hidden", !CafeAPI.showcaseLogin);
   document.getElementById("loginTitle").textContent = hasAccount ? "دخول إدارة المقهى" : "إنشاء حساب المدير";
   document.getElementById("loginIntro").textContent = hasAccount
     ? "ادخل ببريدك الإلكتروني وكلمة السر التي حددتها أنت عند إنشاء حسابك."
@@ -404,7 +408,7 @@ if (CafeAPI.isDemo) {
   CafeAPI.adminStatus().then(function (st) {
     if (st.cafe_name) document.getElementById("cafeName").textContent = st.cafe_name;
     showAuth(!!st.has_account);
-    if (session && st.has_account) { showAdmin(true); buildQr(); refresh(); }
+    if (session && (st.has_account || session.indexOf("showcase:") === 0)) { showAdmin(true); buildQr(); refresh(); }
     else if (session && !st.has_account) { session = ""; sessionStorage.removeItem(SESSION_KEY); }
   }).catch(function () { showAuth(true); });
 }

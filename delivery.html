@@ -30,11 +30,14 @@
       <h2>دخول التوصيل</h2>
       <p>واجهة خاصة بموظف التوصيل من رابط منفصل لا يظهر في موقع العميل، ولا تُفتح إلا بكلمة مروره.</p>
       <form id="loginForm" novalidate>
-        <label for="deliveryPass">كلمة مرور موظف التوصيل</label>
-        <input id="deliveryPass" type="password" placeholder="اكتب كلمة المرور" autocomplete="current-password">
+        <label for="deliveryEmail">البريد الإلكتروني</label>
+        <input id="deliveryEmail" type="text" inputmode="email" dir="ltr" placeholder="SILIN" autocomplete="email">
+        <label for="deliveryPass">كلمة السر</label>
+        <input id="deliveryPass" type="password" placeholder="اكتب كلمة السر" autocomplete="current-password">
         <p class="err" id="loginErr" role="alert"></p>
         <button class="btn" type="submit" id="loginBtn">دخول</button>
       </form>
+      <p class="fee-note hidden" id="showcaseHint">للعرض: اكتب في مكان البريد الإلكتروني <b dir="ltr">SILIN</b> وكلمة السر <b dir="ltr">123456789</b></p>
       <p class="fee-note hidden" id="demoLoginNote">وضع تجريبي — غير مرتبط: أي كلمة مرور من 4 أحرف فأكثر تُقبل للاختبار المحلي فقط.</p>
       <a class="btn ghost" href="index.html">عودة إلى موقع العميل</a>
     </div></div>
@@ -61,6 +64,7 @@
 var esc = CafeUI.esc, money = CafeUI.money;
 CafeUI.demoBanner();
 if (CafeAPI.isDemo) document.getElementById("demoLoginNote").classList.remove("hidden");
+if (CafeAPI.showcaseLogin) document.getElementById("showcaseHint").classList.remove("hidden");
 var SESSION_KEY = "silinkafe_delivery_session";
 var session = sessionStorage.getItem(SESSION_KEY) || "";
 var orders = [], seenIds = null, alertIds = {};
@@ -73,7 +77,8 @@ document.getElementById("loginForm").addEventListener("submit", function (e) {
   e.preventDefault();
   var err = document.getElementById("loginErr"), btn = document.getElementById("loginBtn");
   err.textContent = ""; btn.disabled = true;
-  CafeAPI.staffLogin("delivery", document.getElementById("deliveryPass").value).then(function (r) {
+  CafeAPI.staffLogin("delivery", document.getElementById("deliveryPass").value,
+      document.getElementById("deliveryEmail").value).then(function (r) {
     session = r.session_token;
     sessionStorage.setItem(SESSION_KEY, session);
     document.getElementById("deliveryPass").value = "";

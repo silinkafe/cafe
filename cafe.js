@@ -7,6 +7,15 @@
   var cfg = global.CAFE_CONFIG || {};
   var SLUG = cfg.CAFE_SLUG || "dar-cafe";
   var DEMO = !(cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY);
+  /* دخول عرض مؤقت (طلب أسوم 2026-12-30) حتى يرى أصحاب الكافيهات الواجهات
+     بسهولة: البريد SILIN وكلمة السر 123456789 للإدارة والتوصيل.
+     ⚠️ يجب إلغاؤه قبل تسليم أي كافيه حقيقي: ضع SHOWCASE_LOGIN: false
+     في config.js فيختفي التلميح ويُرفض هذا الدخول، ويبقى حساب المدير
+     الحقيقي (بريده وكلمة سره) وكلمة مرور التوصيل الحقيقية كما هما.
+     جلسة العرض تعمل على بيانات عرض محلية فقط، ولا تصل لقاعدة الكافيه. */
+  var SHOWCASE = cfg.SHOWCASE_LOGIN !== false;
+  var SHOWCASE_EMAIL = "silin";
+  var SHOWCASE_PASSWORD = "123456789";
   var DAY = 24 * 60 * 60 * 1000;
   var LS_KEY = "silinkafe_demo_v1";
   /* الوضع التجريبي غير المرتبط: الإدارة مفتوحة مباشرة لأسوم دون رمز/بريد/
@@ -405,6 +414,48 @@
     }
   };
 
+  /* ---------- دخول العرض المؤقت SILIN / 123456789 ---------- */
+  function isShowcaseLogin(email, password) {
+    return SHOWCASE && normalizeEmail(email) === SHOWCASE_EMAIL
+      && String(password || "") === SHOWCASE_PASSWORD;
+  }
+  function ensureShowcaseOrders() {
+    var s = loadState(); cleanup(s);
+    if (!s.orders.length) {
+      var now = Date.now();
+      var mk = function (code, name, phone, fulfilment, table, loc, items, status, minsAgo) {
+        var lines = items.map(function (it) {
+          var p = s.products.find(function (x) { return x.id === it[0]; }) || s.products[0];
+          return { product_id: p.id, name: p.name, price: p.price, qty: it[1], line_total: p.price * it[1] };
+        });
+        var subtotal = lines.reduce(function (a, l) { return a + l.line_total; }, 0);
+        return { id: uid("o"), public_code: code, tracking_token: uid("t") + uid(""),
+          customer_name: name, phone: phone, receiver_name: "", fulfilment: fulfilment,
+          table_number: table, location_url: loc, note: "", items: lines,
+          subtotal: subtotal, delivery_fee: null, total: subtotal, status: status,
+          created_at: new Date(now - minsAgo * 60e3).toISOString() };
+      };
+      s.orders = [
+        mk("عرض1", "زبون تجريبي", "0910000000", "dine_in", "5", null, [["p2", 1], ["p6", 1]], "new", 4),
+        mk("عرض2", "زبونة تجريبية", "0920000000", "delivery", null, "https://maps.google.com/?q=Tripoli", [["p4", 2]], "prep", 12),
+        mk("عرض3", "زبون تجريبي", "0930000000", "pickup", null, null, [["p1", 1], ["p7", 2]], "ready", 25)
+      ];
+    }
+    saveState(s);
+  }
+  function showcaseSession(role) {
+    ensureShowcaseOrders();
+    var s = loadState(); cleanup(s);
+    var sess = { token: uid("s") + uid(""), role: role,
+      expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
+    s.sessions.push(sess); saveState(s);
+    return Promise.resolve({ session_token: "showcase:" + sess.token, role: role,
+      expires_at: sess.expires_at, cafe_name: s.cafe.name, showcase: true });
+  }
+  function isShowcaseToken(token) {
+    return SHOWCASE && typeof token === "string" && token.indexOf("showcase:") === 0;
+  }
+
   /* كل الدوال تُرجع Promise دائماً؛ أخطاء التحقق الفورية تصبح رفضاً لا استثناءً */
   function promisify(obj) {
     Object.keys(obj).forEach(function (k) {
@@ -417,7 +468,38 @@
     return obj;
   }
   var API = promisify(DEMO ? Demo : Live);
+  if (SHOWCASE) {
+    /* دخول العرض يسبق الدخول الحقيقي عند كتابة SILIN فقط؛ أي بريد آخر
+       يذهب لحساب المدير الحقيقي كما هو، وكلمة توصيل أخرى للحقيقية. */
+    var realAdminLogin = API.adminLogin, realStaffLogin = API.staffLogin;
+    API.adminLogin = function (email, password) {
+      if (isShowcaseLogin(email, password)) return showcaseSession("admin");
+      if (normalizeEmail(email) === SHOWCASE_EMAIL)
+        return Promise.reject(new Error("كلمة السر غير صحيحة"));
+      return realAdminLogin(email, password);
+    };
+    API.staffLogin = function (role, password, email) {
+      if (role === "delivery" && isShowcaseLogin(email, password))
+        return showcaseSession("delivery");
+      if (role === "delivery" && normalizeEmail(email) === SHOWCASE_EMAIL)
+        return Promise.reject(new Error("كلمة السر غير صحيحة"));
+      return realStaffLogin(role, password);
+    };
+    /* جلسة العرض تعمل على بيانات العرض المحلية فقط */
+    ["staffOrders", "setStatus", "addCategory", "addProduct", "setProductActive",
+     "deleteProduct", "setProductStock", "setDeliveryFee", "staffLogout"].forEach(function (k) {
+      var real = API[k];
+      API[k] = function (token) {
+        if (!isShowcaseToken(token)) return real.apply(null, arguments);
+        var args = Array.prototype.slice.call(arguments);
+        args[0] = token.slice("showcase:".length);
+        try { return Promise.resolve(Demo[k].apply(null, args)); }
+        catch (e) { return Promise.reject(e); }
+      };
+    });
+  }
   API.isDemo = DEMO;
+  API.showcaseLogin = SHOWCASE;
   API.demoSetupCode = null; /* لا رمز في التجريبي: الإدارة مفتوحة مباشرة لأسوم */
   API.slug = SLUG;
 

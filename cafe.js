@@ -528,7 +528,7 @@
     var loc = o.fulfilment === "delivery" && o.location_url
       ? '<div class="loc-link"><span>موقع العميل على الخريطة</span><a href="' + esc(o.location_url) + '" target="_blank" rel="noopener">' + esc(o.location_url) + '</a>'
         + '<div class="acts"><button type="button" class="mini" data-copy="' + esc(o.location_url) + '">نسخ رابط الموقع</button>'
-        + '<a class="mini gold" href="' + esc(o.location_url) + '" target="_blank" rel="noopener">فتح الموقع</a></div></div>'
+        + '<a class="mini brand" href="' + esc(o.location_url) + '" target="_blank" rel="noopener">فتح الموقع</a></div></div>'
       : "";
     return '<article class="order' + (opts.alert ? " alert-new" : "") + '" data-order-id="' + esc(o.id) + '">'
       + '<div class="order-head"><span class="num">طلب ' + esc(o.public_code || "") + "</span>" + fulfilBadge

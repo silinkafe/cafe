@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light">
 <meta name="robots" content="noindex,nofollow">
 <link rel="manifest" href="manifest-admin.webmanifest">
-<meta name="theme-color" content="#141414">
+<meta name="theme-color" content="#B50931">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -62,7 +62,7 @@
     <div class="sec-head"><h2>إدارة المقهى <span class="badge hidden" id="alertBadge">0</span></h2><p>تصل الطلبات هنا فور إرسالها من الموقع</p>
       <span class="admin-actions">
         <a class="mini" href="index.html" target="_blank" rel="noopener">رؤية موقع العميل</a>
-        <a class="mini gold" href="delivery.html" target="_blank" rel="noopener">واجهة التوصيل</a>
+        <a class="mini brand" href="delivery.html" target="_blank" rel="noopener">واجهة التوصيل</a>
         <button type="button" class="mini danger" id="logoutBtn" onclick="logout()">تسجيل الخروج</button>
       </span></div>
     <div class="sound-bar"><button type="button" class="sound-btn" id="soundBtn" onclick="CafeUI.Sound.toggle(this)">🔔 تفعيل صوت التنبيه</button>
@@ -283,7 +283,7 @@ function render() {
   document.getElementById("ordersList").innerHTML = orders.map(function (o) {
     var st = CafeUI.STATUS[o.status];
     var footer = st && st.next
-      ? '<div class="order-foot"><button type="button" class="mini gold" onclick="advance(\'' + esc(o.id) + "','" + st.next + '\')">' + st.nextLabel + "</button></div>"
+      ? '<div class="order-foot"><button type="button" class="mini brand" onclick="advance(\'' + esc(o.id) + "','" + st.next + '\')">' + st.nextLabel + "</button></div>"
       : "";
     return CafeUI.orderCard(o, { alert: !!alertIds[o.id] && o.status === "new", footer: footer });
   }).join("");

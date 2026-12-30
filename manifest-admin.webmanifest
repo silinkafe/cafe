@@ -8,7 +8,7 @@
   "id": "./admin.html",
   "display": "standalone",
   "background_color": "#FAFAFA",
-  "theme_color": "#141414",
+  "theme_color": "#B50931",
   "icons": [
     {
       "src": "icons/admin-192.png?v=diamond1",

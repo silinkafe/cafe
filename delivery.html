@@ -123,7 +123,7 @@ function render() {
       '<div class="fee-row"><label>قيمة التوصيل (د.ل)'
       + '<input class="fee-input" id="fee-' + esc(o.id) + '" type="number" min="0" step="0.5" inputmode="decimal" placeholder="مثال: 5" value="'
       + (o.delivery_fee == null ? "" : esc(o.delivery_fee)) + '"></label>'
-      + '<button type="button" class="mini gold" onclick="saveFee(\'' + esc(o.id) + '\')">تثبيت قيمة التوصيل</button></div>'
+      + '<button type="button" class="mini brand" onclick="saveFee(\'' + esc(o.id) + '\')">تثبيت قيمة التوصيل</button></div>'
       + '<div class="collect">المبلغ المطلوب من العميل: <span class="v">' + money(o.total) + "</span>"
       + (o.delivery_fee == null ? " (قبل إضافة التوصيل)" : " (الطلب " + money(o.subtotal) + " + التوصيل " + money(o.delivery_fee) + ")")
       + "</div>";

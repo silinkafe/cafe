@@ -62,8 +62,8 @@
       [/عصير|برتقال|ليمون|مانجو|فراوله|سموذي|juice/, "images/orange-3d.png"],
       [/ايس|مثلج|بارد|iced|فرابتشينو|فرابيه/, "images/iced-3d.png"],
       [/كابتشينو|cappuccino/, "images/cappuccino-3d.png"],
-      [/قهوه عربيه|عربي|دله|فنجان/, "images/arabic-3d.png"],
-      [/لاتيه|latte|موكا|mocha|فلات وايت|كراميل|caramel|اسبريسو|espresso|امريكانو|americano|قهوه|coffee|نسكافيه|كاكاو|هوت شوكلت|شاي|tea/, "images/latte-3d.png"]
+      [/قهوه عربيه|عربي|دله|فنجان|اسبريسو|espresso/, "images/arabic-3d.png"], /* كوب أسود صغير */
+      [/لاتيه|latte|موكا|mocha|فلات وايت|كراميل|caramel|امريكانو|americano|قهوه|coffee|نسكافيه|كاكاو|هوت شوكلت|شاي|tea/, "images/latte-3d.png"]
     ];
     for (var i = 0; i < rules.length; i++) if (rules[i][0].test(n)) return rules[i][1];
     return "images/latte-3d.png";

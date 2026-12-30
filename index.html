@@ -146,8 +146,8 @@ function renderMenu() {
     var stockLabel = stock <= 0
       ? '<span class="stock out">انتهت الكمية</span>'
       : '<span class="stock">المتبقي: ' + stock + "</span>";
-    return '<article class="item' + (stock <= 0 ? " sold-out" : "") + '"><div class="ph">' + ph + '<span class="cat">' + esc(catName(p.category_id)) + '</span></div>'
-      + '<div class="body"><h3>' + esc(p.name) + '</h3><p class="desc">' + esc(p.description || "") + "</p>"
+    return '<article class="item' + (stock <= 0 ? " sold-out" : "") + '"><div class="ph">' + ph + '</div>'
+      + '<div class="body"><h3>' + esc(p.name) + '</h3><span class="cat">' + esc(catName(p.category_id)) + '</span><p class="desc">' + esc(p.description || "") + "</p>"
       + stockLabel
       + '<div class="row"><span class="price">' + money(p.price) + "</span>"
       + '<span class="qty"><button type="button" aria-label="إنقاص" onclick="changeQty(\'' + esc(p.id) + '\',-1)">−</button><b>' + q + '</b>'

@@ -54,9 +54,10 @@
      حتى تظهر صورة لكل منتج حي مهما اختلف اسمه عن النموذج. */
   function productImage(p) {
     if (!p) return "";
-    if (p.image_url && !/^images\//.test(p.image_url)) return p.image_url; /* صور مرفوعة من الإدارة تبقى، والمدمجة تُستبدل بالمجسّمة */
     var n = String(p.name || "") + " " + String(p.description || "");
     n = n.replace(/[إأآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").toLowerCase();
+    if (/شاي|tea/.test(n)) return "images/tea-3d.png"; /* صورة الشاي المجسّمة تستبدل أي صورة عادية مرفوعة من الإدارة */
+    if (p.image_url && !/^images\//.test(p.image_url)) return p.image_url; /* صور مرفوعة من الإدارة تبقى، والمدمجة تُستبدل بالمجسّمة */
     var rules = [
       [/ساندويتش|حلومي|sandwich/, "images/sandwich-3d.png"],
       [/براوني|brownie/, "images/brownie-3d.png"],
@@ -67,7 +68,7 @@
       [/ايس|مثلج|بارد|iced|فرابتشينو|فرابيه/, "images/iced-3d.png"],
       [/كابتشينو|cappuccino/, "images/cappuccino-3d.png"],
       [/قهوه عربيه|عربي|دله|فنجان|اسبريسو|espresso/, "images/arabic-3d.png"], /* كوب أسود صغير */
-      [/لاتيه|latte|موكا|mocha|فلات وايت|كراميل|caramel|امريكانو|americano|قهوه|coffee|نسكافيه|كاكاو|هوت شوكلت|شاي|tea/, "images/latte-3d.png"]
+      [/لاتيه|latte|موكا|mocha|فلات وايت|كراميل|caramel|امريكانو|americano|قهوه|coffee|نسكافيه|كاكاو|هوت شوكلت/, "images/latte-3d.png"]
     ];
     for (var i = 0; i < rules.length; i++) if (rules[i][0].test(n)) return rules[i][1];
     return "images/latte-3d.png";

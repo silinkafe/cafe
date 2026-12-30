@@ -12,7 +12,11 @@
      ⚠️ يجب إلغاؤه قبل تسليم أي كافيه حقيقي: ضع SHOWCASE_LOGIN: false
      في config.js فيختفي التلميح ويُرفض هذا الدخول، ويبقى حساب المدير
      الحقيقي (بريده وكلمة سره) وكلمة مرور التوصيل الحقيقية كما هما.
-     جلسة العرض تعمل على بيانات عرض محلية فقط، ولا تصل لقاعدة الكافيه. */
+     جلسة عرض الإدارة تدير القائمة الحية (منتجات/تصنيفات/مخزون) عبر
+     cafe_showcase_login حتى تظهر إضافتها فوراً في واجهة العميل، لكنها
+     لا ترى طلبات العملاء الحقيقية؛ طلباتها المعروضة تجريبية محلية.
+     إيقافها قبل كافيه حقيقي: SHOWCASE_LOGIN: false هنا و
+     showcase_enabled = false في القاعدة (showcase-live.sql). */
   var SHOWCASE = cfg.SHOWCASE_LOGIN !== false;
   var SHOWCASE_EMAIL = "silin";
   var SHOWCASE_PASSWORD = "123456789";
@@ -442,17 +446,42 @@
     }
     saveState(s);
   }
-  function showcaseSession(role) {
+  function localShowcaseSession(role) {
     ensureShowcaseOrders();
     var s = loadState(); cleanup(s);
     var sess = { token: uid("s") + uid(""), role: role,
       expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
     s.sessions.push(sess); saveState(s);
-    return Promise.resolve({ session_token: "showcase:" + sess.token, role: role,
-      expires_at: sess.expires_at, cafe_name: "SILIN", showcase: true });
+    return sess;
+  }
+  function showcaseSession(role) {
+    var local = localShowcaseSession(role);
+    if (role !== "admin" || DEMO) {
+      return Promise.resolve({ session_token: "showcase:" + local.token, role: role,
+        expires_at: local.expires_at, cafe_name: "SILIN", showcase: true });
+    }
+    /* إدارة العرض في الوضع الحي: جلسة قائمة حقيقية من القاعدة حتى
+       يظهر المنتج المضاف فوراً في واجهة العميل. لا رجوع صامت للمحلي
+       عند الفشل، حتى لا تتكرر إضافة لا تصل للعميل دون تنبيه. */
+    return rpc("cafe_showcase_login", { p_slug: SLUG, p_password: SHOWCASE_PASSWORD })
+      .then(function (r) {
+        return { session_token: "showcase:" + r.session_token + ":" + local.token,
+          role: role, expires_at: r.expires_at, cafe_name: r.cafe_name || "SILIN",
+          showcase: true };
+      })
+      .catch(function (e) {
+        throw new Error("تعذر فتح إدارة العرض الحية، فلم تُحفظ أي إضافة محلياً. "
+          + (e && e.message ? e.message : ""));
+      });
   }
   function isShowcaseToken(token) {
     return SHOWCASE && typeof token === "string" && token.indexOf("showcase:") === 0;
+  }
+  /* showcase:<محلي> للتوصيل/التجريبي، وshowcase:<حي>:<محلي> لإدارة العرض الحية */
+  function showcaseParts(token) {
+    var parts = String(token).slice("showcase:".length).split(":");
+    return parts.length > 1 ? { live: parts[0], local: parts[1] }
+                            : { live: null, local: parts[0] };
   }
 
   /* كل الدوال تُرجع Promise دائماً؛ أخطاء التحقق الفورية تصبح رفضاً لا استثناءً */
@@ -484,18 +513,60 @@
         return Promise.reject(new Error("كلمة السر غير صحيحة"));
       return realStaffLogin(role, password);
     };
-    /* جلسة العرض تعمل على بيانات العرض المحلية فقط */
-    ["staffOrders", "setStatus", "addCategory", "addProduct", "setProductActive",
-     "deleteProduct", "setProductStock", "setDeliveryFee", "staffLogout"].forEach(function (k) {
+    /* إدارة القائمة في جلسة العرض الحية تذهب للقاعدة فتظهر للعميل فوراً؛
+       الطلبات المعروضة وحالاتها تجريبية محلية، فلا تُكشف طلبات حقيقية. */
+    ["addCategory", "addProduct", "setProductActive",
+     "deleteProduct", "setProductStock"].forEach(function (k) {
       var real = API[k];
       API[k] = function (token) {
         if (!isShowcaseToken(token)) return real.apply(null, arguments);
+        var p = showcaseParts(token);
         var args = Array.prototype.slice.call(arguments);
-        args[0] = token.slice("showcase:".length);
+        if (p.live && !DEMO) { args[0] = p.live; return real.apply(null, args); }
+        if (!DEMO) /* جلسة عرض قديمة قبل الإصلاح: لا كتابة محلية صامتة */
+          return Promise.reject(new Error("سجّلي الخروج ثم ادخلي من جديد حتى تصل إضافتك لواجهة العميل"));
+        args[0] = p.local;
         try { return Promise.resolve(Demo[k].apply(null, args)); }
         catch (e) { return Promise.reject(e); }
       };
     });
+    var realStaffOrders = API.staffOrders;
+    API.staffOrders = function (token) {
+      if (!isShowcaseToken(token)) return realStaffOrders(token);
+      var p = showcaseParts(token);
+      var localOrders;
+      try { localOrders = Promise.resolve(Demo.staffOrders(p.local)); }
+      catch (e) { localOrders = Promise.reject(e); }
+      if (!p.live && !DEMO) {
+        var sess = (loadState().sessions || []).find(function (x) { return x.token === p.local; });
+        if (sess && sess.role === "admin")
+          return Promise.reject(new Error("سجّلي الخروج ثم ادخلي من جديد حتى تظهر القائمة الحية"));
+      }
+      if (!p.live || DEMO) return localOrders;
+      return Promise.all([realStaffOrders(p.live), localOrders]).then(function (r) {
+        return { role: "admin", cafe_name: r[0].cafe_name || "SILIN",
+          orders: r[1].orders, categories: r[0].categories, products: r[0].products };
+      });
+    };
+    ["setStatus", "setDeliveryFee"].forEach(function (k) {
+      var real = API[k];
+      API[k] = function (token) {
+        if (!isShowcaseToken(token)) return real.apply(null, arguments);
+        var args = Array.prototype.slice.call(arguments);
+        args[0] = showcaseParts(token).local;
+        try { return Promise.resolve(Demo[k].apply(null, args)); }
+        catch (e) { return Promise.reject(e); }
+      };
+    });
+    var realStaffLogout = API.staffLogout;
+    API.staffLogout = function (token) {
+      if (!isShowcaseToken(token)) return realStaffLogout(token);
+      var p = showcaseParts(token);
+      var done = [];
+      try { done.push(Promise.resolve(Demo.staffLogout(p.local))); } catch (e) { /* ignore */ }
+      if (p.live && !DEMO) done.push(realStaffLogout(p.live).catch(function () { return true; }));
+      return Promise.all(done).then(function () { return true; });
+    };
   }
   API.isDemo = DEMO;
   API.showcaseLogin = SHOWCASE;

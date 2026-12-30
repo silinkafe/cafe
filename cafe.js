@@ -50,24 +50,23 @@
      حتى تظهر صورة لكل منتج حي مهما اختلف اسمه عن النموذج. */
   function productImage(p) {
     if (!p) return "";
-    if (p.image_url) return p.image_url;
+    if (p.image_url && !/^images\//.test(p.image_url)) return p.image_url; /* صور مرفوعة من الإدارة تبقى، والمدمجة تُستبدل بالمجسّمة */
     var n = String(p.name || "") + " " + String(p.description || "");
     n = n.replace(/[إأآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").toLowerCase();
     var rules = [
-      [/كرواسون|croissant/, "images/croissant.png"],
-      [/تشيز|cheesecake/, "images/cheesecake.png"],
-      [/كيك|حلو|حلويات|تيراميسو|براوني|كوكيز|مافن|دونات/, "images/cheesecake.png"],
-      [/عصير|برتقال|ليمون|مانجو|فراوله|سموذي|juice/, "images/orange.png"],
-      [/ايس|مثلج|بارد|iced|موهيتو|فرابتشينو|فرابيه/, "images/iced.png"],
-      [/كراميل|caramel/, "images/caramel.png"],
-      [/كابتشينو|cappuccino/, "images/cappuccino.png"],
-      [/قهوه عربيه|عربي|دله|فنجان/, "images/arabic.png"],
-      [/اسبريسو|espresso|امريكانو|americano/, "images/espresso.png"],
-      [/لاتيه|latte|موكا|mocha|فلات وايت/, "images/latte.png"],
-      [/قهوه|coffee|نسكافيه|كاكاو|هوت شوكلت|شاي|tea/, "images/espresso.png"]
+      [/ساندويتش|حلومي|sandwich/, "images/sandwich-3d.png"],
+      [/براوني|brownie/, "images/brownie-3d.png"],
+      [/كرواسون|croissant/, "images/croissant-3d.png"],
+      [/تشيز|cheesecake|كيك|حلو|حلويات|تيراميسو|كوكيز|مافن|دونات/, "images/cheesecake-3d.png"],
+      [/موهيتو|mojito/, "images/mojito-3d.png"],
+      [/عصير|برتقال|ليمون|مانجو|فراوله|سموذي|juice/, "images/orange-3d.png"],
+      [/ايس|مثلج|بارد|iced|فرابتشينو|فرابيه/, "images/iced-3d.png"],
+      [/كابتشينو|cappuccino/, "images/cappuccino-3d.png"],
+      [/قهوه عربيه|عربي|دله|فنجان/, "images/arabic-3d.png"],
+      [/لاتيه|latte|موكا|mocha|فلات وايت|كراميل|caramel|اسبريسو|espresso|امريكانو|americano|قهوه|coffee|نسكافيه|كاكاو|هوت شوكلت|شاي|tea/, "images/latte-3d.png"]
     ];
     for (var i = 0; i < rules.length; i++) if (rules[i][0].test(n)) return rules[i][1];
-    return "images/cafe.png";
+    return "images/latte-3d.png";
   }
 
   /* ---------- صوت التنبيه (يحتاج ضغطة أولى من المستخدم) ---------- */
@@ -112,13 +111,13 @@
         { id: "sweets", name: "حلويات", sort_order: 3 }
       ],
       products: [
-        { id: "p1", category_id: "hot", name: "إسبريسو", description: "قهوة مركزة غنية", price: 8, stock: 20, image_url: "images/espresso.png", is_active: true },
-        { id: "p2", category_id: "hot", name: "كابتشينو", description: "حليب مبخر ورغوة كثيفة", price: 12, stock: 20, image_url: "images/cappuccino.png", is_active: true },
-        { id: "p3", category_id: "hot", name: "لاتيه بالكراميل", description: "حليب وكراميل وقهوة", price: 14, stock: 15, image_url: "images/caramel.png", is_active: true },
-        { id: "p4", category_id: "cold", name: "آيس لاتيه", description: "قهوة باردة بالحليب والثلج", price: 13, stock: 15, image_url: "images/iced.png", is_active: true },
-        { id: "p5", category_id: "cold", name: "عصير برتقال طازج", description: "يُعصر عند الطلب", price: 10, stock: 12, image_url: "images/orange.png", is_active: true },
-        { id: "p6", category_id: "sweets", name: "تشيز كيك", description: "قطعة تشيز كيك بالتوت", price: 15, stock: 8, image_url: "images/cheesecake.png", is_active: true },
-        { id: "p7", category_id: "sweets", name: "كرواسون بالزبدة", description: "يُخبز يومياً", price: 7, stock: 10, image_url: "images/croissant.png", is_active: true }
+        { id: "p1", category_id: "hot", name: "إسبريسو", description: "قهوة مركزة غنية", price: 8, stock: 20, image_url: "images/latte-3d.png", is_active: true },
+        { id: "p2", category_id: "hot", name: "كابتشينو", description: "حليب مبخر ورغوة كثيفة", price: 12, stock: 20, image_url: "images/cappuccino-3d.png", is_active: true },
+        { id: "p3", category_id: "hot", name: "لاتيه بالكراميل", description: "حليب وكراميل وقهوة", price: 14, stock: 15, image_url: "images/latte-3d.png", is_active: true },
+        { id: "p4", category_id: "cold", name: "آيس لاتيه", description: "قهوة باردة بالحليب والثلج", price: 13, stock: 15, image_url: "images/iced-3d.png", is_active: true },
+        { id: "p5", category_id: "cold", name: "عصير برتقال طازج", description: "يُعصر عند الطلب", price: 10, stock: 12, image_url: "images/orange-3d.png", is_active: true },
+        { id: "p6", category_id: "sweets", name: "تشيز كيك", description: "قطعة تشيز كيك بالتوت", price: 15, stock: 8, image_url: "images/cheesecake-3d.png", is_active: true },
+        { id: "p7", category_id: "sweets", name: "كرواسون بالزبدة", description: "يُخبز يومياً", price: 7, stock: 10, image_url: "images/croissant-3d.png", is_active: true }
       ],
       orders: [], sessions: [], manager: null, setup_code_used: false
     };

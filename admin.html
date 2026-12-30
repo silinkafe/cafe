@@ -6,13 +6,13 @@
 <meta name="color-scheme" content="light">
 <meta name="robots" content="noindex,nofollow">
 <link rel="manifest" href="manifest-admin.webmanifest">
-<meta name="theme-color" content="#2b1d10">
+<meta name="theme-color" content="#141414">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="icons/admin-192.png">
 <link rel="icon" href="icons/admin-192.png">
-<title>إدارة المقهى</title>
+<title>إدارة SILIN</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
@@ -20,13 +20,13 @@
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
-  <div class="brand"><span class="mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 10h13v5a5 5 0 0 1-5 5h-3a5 5 0 0 1-5-5z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17"/></svg></span><span><span id="cafeName">مقهى الدار</span><small>إدارة المقهى — رابط خاص لا يظهر للعميل</small></span></div>
+  <div class="brand"><img class="silin-logo" src="images/silin-logo.png" alt="SILIN"><span class="brand-sub"><span id="cafeName" hidden>SILIN</span><small>إدارة المقهى — رابط خاص لا يظهر للعميل</small><small class="tagline">SILIN هي عنوانك للتميز</small></span></div><div class="topbar-tag">SILIN هي عنوانك للتميز<span class="hash">#هوية_تُرى_وأثر_يبقى</span></div>
 </div></header>
 
 <main class="wrap">
   <section id="viewLogin" class="hidden">
     <div class="login-wrap"><div class="login-card">
-      <div class="mark"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <img class="silin-logo" src="images/silin-logo.png" alt="SILIN">
       <h2 id="loginTitle">إنشاء حساب المدير</h2>
       <p id="loginIntro">هذه الصفحة من رابط منفصل لا يظهر في موقع العميل. أول مرة: اكتب رقم الدخول الذي أعطيناك إياه، وبريدك الإلكتروني، وكلمة سر تحددها أنت — فيكون الحساب لك وحدك، ويُلغى رقم الدخول بعدها.</p>
 
@@ -79,8 +79,8 @@
       <h2>باركود المقهى</h2>
       <p class="sub">يوضع داخل الكافيه على الطاولات؛ يمسحه العميل بهاتفه فيدخل مباشرة إلى قائمة المنتجات ويطلب منها، ويختار «داخل الكافيه» مع رقم طاولته.</p>
       <div class="qr-card" id="qrCard">
-        <div id="qrBox"></div>
-        <div class="qr-name" id="qrName">مقهى الدار</div>
+        <img class="silin-logo" src="images/silin-logo.png" alt="SILIN"><div id="qrBox"></div>
+        <div class="qr-name" id="qrName">SILIN</div><div class="qr-tag">SILIN هي عنوانك للتميز</div><div class="qr-tag">#هوية_تُرى_وأثر_يبقى</div>
         <div class="qr-scan">امسح الباركود لفتح قائمة المنتجات والطلب</div>
       </div>
       <div class="qr-link" id="qrLink"></div>
@@ -144,6 +144,7 @@
       </div>
     </div>
   </section>
+<footer class="silin-footer">SILIN هي عنوانك للتميز &nbsp;<span class="hash">#هوية_تُرى_وأثر_يبقى</span></footer>
 </main>
 <div class="toast" id="toast" role="status"></div>
 
@@ -250,8 +251,8 @@ function refresh() {
   if (!session) return Promise.resolve();
   return CafeAPI.staffOrders(session).then(function (data) {
     if (data.cafe_name) {
-      document.getElementById("cafeName").textContent = data.cafe_name;
-      document.getElementById("qrName").textContent = data.cafe_name;
+      document.getElementById("cafeName").textContent = "SILIN";
+      document.getElementById("qrName").textContent = "SILIN";
     }
     categories = data.categories || []; products = data.products || []; orders = data.orders || [];
     var fresh = orders.filter(function (o) { return o.status === "new"; });
@@ -406,7 +407,7 @@ if (CafeAPI.isDemo) {
 } else {
   /* الوضع الحي: إنشاء حساب المدير بالرمز والبريد وكلمة السر، ثم الدخول بهما */
   CafeAPI.adminStatus().then(function (st) {
-    if (st.cafe_name) document.getElementById("cafeName").textContent = st.cafe_name;
+    if (st.cafe_name) document.getElementById("cafeName").textContent = "SILIN";
     showAuth(!!st.has_account);
     if (session && (st.has_account || session.indexOf("showcase:") === 0)) { showAdmin(true); buildQr(); refresh(); }
     else if (session && !st.has_account) { session = ""; sessionStorage.removeItem(SESSION_KEY); }

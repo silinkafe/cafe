@@ -1,5 +1,5 @@
 {
-  "name": "التوصيل — مقهى الدار",
+  "name": "التوصيل — SILIN",
   "short_name": "التوصيل",
   "lang": "ar",
   "dir": "rtl",
@@ -7,8 +7,8 @@
   "scope": "./",
   "id": "./delivery.html",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#3f7a2e",
+  "background_color": "#FAFAFA",
+  "theme_color": "#B50931",
   "icons": [
     {
       "src": "icons/delivery-192.png",

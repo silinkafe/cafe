@@ -1,14 +1,14 @@
 {
-  "name": "مقهى الدار",
-  "short_name": "مقهى الدار",
+  "name": "SILIN",
+  "short_name": "SILIN",
   "lang": "ar",
   "dir": "rtl",
   "start_url": "./index.html",
   "scope": "./",
   "id": "./index.html",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#c19a55",
+  "background_color": "#FAFAFA",
+  "theme_color": "#B50931",
   "icons": [
     {
       "src": "icons/customer-192.png",

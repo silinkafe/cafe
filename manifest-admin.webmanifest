@@ -1,5 +1,5 @@
 {
-  "name": "إدارة المقهى",
+  "name": "إدارة SILIN",
   "short_name": "الإدارة",
   "lang": "ar",
   "dir": "rtl",
@@ -7,8 +7,8 @@
   "scope": "./",
   "id": "./admin.html",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#2b1d10",
+  "background_color": "#FAFAFA",
+  "theme_color": "#141414",
   "icons": [
     {
       "src": "icons/admin-192.png",

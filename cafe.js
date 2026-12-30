@@ -104,7 +104,7 @@
   /* ---------- الوضع التجريبي المحلي ---------- */
   function seedState() {
     return {
-      cafe: { name: "مقهى الدار", slug: SLUG },
+      cafe: { name: "SILIN", slug: SLUG },
       categories: [
         { id: "hot", name: "مشروبات ساخنة", sort_order: 1 },
         { id: "cold", name: "مشروبات باردة", sort_order: 2 },
@@ -172,7 +172,7 @@
       expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
     s.sessions.push(sess); saveState(s);
     return { session_token: sess.token, role: "admin", email: s.manager.email,
-      expires_at: sess.expires_at, cafe_name: s.cafe.name };
+      expires_at: sess.expires_at, cafe_name: "SILIN" };
   }
 
   var Demo = {
@@ -229,7 +229,7 @@
     },
     adminStatus: function () {
       var s = loadState(); cleanup(s); saveState(s);
-      return Promise.resolve({ has_account: !!s.manager, demo_open: true, cafe_name: s.cafe.name });
+      return Promise.resolve({ has_account: !!s.manager, demo_open: true, cafe_name: "SILIN" });
     },
     demoAdminSession: function () { /* تجريبي فقط: دخول مباشر لأسوم حتى انتهاء البرمجة */
       var s = loadState(); cleanup(s);
@@ -237,7 +237,7 @@
         expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
       s.sessions.push(sess); saveState(s);
       return Promise.resolve({ session_token: sess.token, role: "admin",
-        expires_at: sess.expires_at, cafe_name: s.cafe.name });
+        expires_at: sess.expires_at, cafe_name: "SILIN" });
     },
     adminSetup: function (setupCode, email, password) {
       var s = loadState(); cleanup(s);
@@ -270,12 +270,12 @@
       var s = loadState(); cleanup(s);
       var sess = { token: uid("s") + uid(""), role: role, expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
       s.sessions.push(sess); saveState(s);
-      return Promise.resolve({ session_token: sess.token, role: role, expires_at: sess.expires_at, cafe_name: s.cafe.name });
+      return Promise.resolve({ session_token: sess.token, role: role, expires_at: sess.expires_at, cafe_name: "SILIN" });
     },
     staffOrders: function (token) {
       var s = loadState(); var sess = requireSession(s, token); saveState(s);
       var list = s.orders.filter(function (o) { return sess.role !== "delivery" || o.fulfilment === "delivery"; });
-      return Promise.resolve({ role: sess.role, cafe_name: s.cafe.name, orders: list.map(publicOrder),
+      return Promise.resolve({ role: sess.role, cafe_name: "SILIN", orders: list.map(publicOrder),
         categories: s.categories, products: s.products });
     },
     setStatus: function (token, orderId, status) {
@@ -449,7 +449,7 @@
       expires_at: new Date(Date.now() + 12 * 3600e3).toISOString() };
     s.sessions.push(sess); saveState(s);
     return Promise.resolve({ session_token: "showcase:" + sess.token, role: role,
-      expires_at: sess.expires_at, cafe_name: s.cafe.name, showcase: true });
+      expires_at: sess.expires_at, cafe_name: "SILIN", showcase: true });
   }
   function isShowcaseToken(token) {
     return SHOWCASE && typeof token === "string" && token.indexOf("showcase:") === 0;

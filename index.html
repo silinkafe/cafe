@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#c19a55">
+<meta name="theme-color" content="#B50931">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="icons/customer-192.png">
 <link rel="icon" href="icons/customer-192.png">
-<title>مقهى الدار — قائمة المنتجات</title>
+<title>SILIN — قائمة المنتجات</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
@@ -19,7 +19,7 @@
 </head>
 <body>
 <header class="topbar"><div class="topbar-in">
-  <div class="brand"><span class="mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 10h13v5a5 5 0 0 1-5 5h-3a5 5 0 0 1-5-5z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17"/><path d="M8 3.5c0 1-1 1.2-1 2.2M12 3.5c0 1-1 1.2-1 2.2"/></svg></span><span><span id="cafeName">مقهى الدار</span><small>اطلب من هاتفك مباشرة</small></span></div>
+  <div class="brand"><img class="silin-logo" src="images/silin-logo.png" alt="SILIN"><span class="brand-sub"><span id="cafeName" hidden>SILIN</span><small>اطلب من هاتفك مباشرة</small><small class="tagline">SILIN هي عنوانك للتميز</small></span></div><div class="topbar-tag">SILIN هي عنوانك للتميز<span class="hash">#هوية_تُرى_وأثر_يبقى</span></div>
 </div></header>
 
 <main class="wrap">
@@ -91,6 +91,7 @@
   <div class="approve-bar" id="approveBar"><div class="in">
     <button type="button" id="approveBtn" onclick="approveOrder()" disabled>اعتماد الطلب<small id="approveMeta">اختر منتجاً واحداً على الأقل</small></button>
   </div></div>
+<footer class="silin-footer">SILIN هي عنوانك للتميز &nbsp;<span class="hash">#هوية_تُرى_وأثر_يبقى</span></footer>
 </main>
 <div class="toast" id="toast" role="status"></div>
 
@@ -245,8 +246,8 @@ function refreshMyOrders() {
 function loadMenu() {
   return CafeAPI.getMenu().then(function (data) {
     if (data.cafe && data.cafe.name) {
-      document.getElementById("cafeName").textContent = data.cafe.name;
-      document.title = data.cafe.name + " — قائمة المنتجات";
+      document.getElementById("cafeName").textContent = "SILIN";
+      document.title = "SILIN — قائمة المنتجات";
     }
     categories = data.categories || []; products = data.products || [];
     Object.keys(cart).forEach(function (id) {

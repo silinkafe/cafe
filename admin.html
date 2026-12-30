@@ -150,7 +150,7 @@
 
 <script src="config.js"></script>
 <script src="cafe.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="qr.js"></script>
 <script>
 "use strict";
 var esc = CafeUI.esc, money = CafeUI.money;
@@ -371,7 +371,17 @@ document.getElementById("itemForm").addEventListener("submit", function (e) {
   }).catch(function (ex) { err.textContent = ex.message; });
 });
 
-/* باركود QR يشير إلى رابط القائمة المنشور نفسه */
+/* باركود QR يشير إلى رابط القائمة المنشور نفسه.
+   المولّد محلي في qr.js داخل الموقع — لا مكتبة خارجية ولا CDN،
+   لأن الاعتماد على cdnjs كان يفشل فلا يظهر الباركود ولا يُحمَّل. */
+var qrModules = null;
+function drawQrModules(ctx, modules, x, y, size) {
+  var n = modules.length, quiet = 4, cell = size / (n + quiet * 2);
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(x, y, size, size);
+  ctx.fillStyle = "#141414";
+  for (var r = 0; r < n; r++) for (var c = 0; c < n; c++)
+    if (modules[r][c]) ctx.fillRect(x + (c + quiet) * cell, y + (r + quiet) * cell, Math.ceil(cell), Math.ceil(cell));
+}
 function buildQr() {
   var url = menuUrl();
   document.getElementById("qrLink").textContent = url;
@@ -379,19 +389,62 @@ function buildQr() {
     ? "وضع تجريبي — غير مرتبط: هذا الباركود يشير إلى الرابط الحالي فقط؛ بعد النشر سيشير تلقائياً إلى رابط المقهى المنشور."
     : "مسح الباركود يفتح قائمة المنتجات مباشرة.";
   var box = document.getElementById("qrBox"); box.innerHTML = "";
-  if (typeof QRCode !== "undefined") {
-    new QRCode(box, { text: url, width: 640, height: 640, correctLevel: QRCode.CorrectLevel.M });
-  } else {
-    box.innerHTML = '<p class="sub">تعذر تحميل مولّد الباركود؛ انسخ رابط القائمة أدناه.</p>';
+  try {
+    qrModules = CafeQR.modules(url);
+    var canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 820; /* حجم كبير للطباعة، ويُصغَّر بالعرض */
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "باركود قائمة المنتجات");
+    drawQrModules(canvas.getContext("2d"), qrModules, 0, 0, 820);
+    box.appendChild(canvas);
+  } catch (e) {
+    qrModules = null;
+    box.innerHTML = '<p class="sub">تعذر توليد الباركود؛ انسخ رابط القائمة أدناه.</p>';
   }
 }
 function downloadQr() {
-  var canvas = document.querySelector("#qrBox canvas");
-  var img = document.querySelector("#qrBox img");
-  var href = canvas ? canvas.toDataURL("image/png") : (img && img.src);
-  if (!href) { CafeUI.toast("الباركود غير جاهز بعد"); return; }
-  var a = document.createElement("a");
-  a.href = href; a.download = "cafe-qr.png"; a.click();
+  if (!qrModules) buildQr();
+  if (!qrModules) { CafeUI.toast("الباركود غير جاهز بعد"); return; }
+  /* بطاقة كاملة بهوية SILIN: شعار + باركود + اسم + عبارة، تُرسم محلياً وتُحمَّل PNG */
+  var W = 1000, H = 1340, canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  var ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#B50931"; ctx.fillRect(0, 0, W, 18);
+  ctx.textAlign = "center";
+  var finish = function () {
+    drawQrModules(ctx, qrModules, 120, 300, 760);
+    ctx.fillStyle = "#141414";
+    ctx.font = "800 72px Tajawal, sans-serif";
+    ctx.fillText("S I L I N", W / 2, 1150);
+    ctx.fillStyle = "#B50931";
+    ctx.font = "800 40px Tajawal, sans-serif";
+    ctx.fillText("SILIN هي عنوانك للتميز", W / 2, 1212);
+    ctx.fillStyle = "#141414";
+    ctx.font = "700 36px Tajawal, sans-serif";
+    ctx.fillText("امسح الباركود لفتح قائمة المنتجات والطلب", W / 2, 1278);
+    var save = function (href) {
+      var a = document.createElement("a");
+      a.href = href; a.download = "SILIN-qr.png";
+      document.body.appendChild(a); a.click(); a.remove();
+      CafeUI.toast("حُمّل الباركود");
+    };
+    if (canvas.toBlob) canvas.toBlob(function (blob) {
+      if (!blob) { save(canvas.toDataURL("image/png")); return; }
+      var href = URL.createObjectURL(blob);
+      save(href);
+      setTimeout(function () { URL.revokeObjectURL(href); }, 4000);
+    }, "image/png");
+    else save(canvas.toDataURL("image/png"));
+  };
+  var logo = new Image();
+  logo.onload = function () {
+    var h = 170, w = h * logo.width / logo.height;
+    ctx.drawImage(logo, (W - w) / 2, 70, w, h);
+    finish();
+  };
+  logo.onerror = finish; /* الشعار من نفس الموقع؛ إن تعذّر يُحمَّل الباركود بدونه */
+  logo.src = "images/silin-logo.png";
 }
 function printQr() {
   document.body.classList.add("printing-qr");

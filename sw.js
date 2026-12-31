@@ -1,7 +1,7 @@
 // عامل خدمة نسخة قهوة وحدها: يتيح التثبيت على الهاتف، ولا يخزّن بيانات الطلبات.
 // النسختان (قهوة/معجنات) على نفس النطاق silinkafe.github.io، لذا الكاش هنا
 // ببادئة خاصة ولا يحذف كاش النسخة الأخرى ولا يخدم صفحاتها أبداً.
-const CACHE = 'silin-cafe-v1';
+const CACHE = 'silin-cafe-v9';
 const CACHE_PREFIX = 'silin-cafe-';
 const LEGACY_CACHES = ["silinkafe-v2"];
 const SCOPE_PATH = new URL('./', self.location.href).pathname; // /cafe/ وحدها
